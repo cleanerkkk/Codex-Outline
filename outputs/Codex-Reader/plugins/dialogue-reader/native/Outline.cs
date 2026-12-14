@@ -214,7 +214,8 @@ class Outline {
  }
 }
 public class MessageIndex {public Item[] items;public bool matched;public bool primary;public int serial;public MoreData extra;}
-internal class DataSource:IDisposable {
+internal class DataSource:IDisposable,IRecordSource {
+ int IRecordSource.Serial{get{return Serial;}}
  public volatile Item[] Items=new Item[0];Process child;
  public volatile bool Matched=false,Primary=true;
  public volatile int Serial=0;

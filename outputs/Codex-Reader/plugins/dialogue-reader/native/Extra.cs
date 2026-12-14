@@ -4,24 +4,25 @@ using System.Drawing;
 using System.Linq;
 using System.Text;
 namespace SideRead {
- public class ToolLabel {public string id,label;public override string ToString(){return label;}}
- public class MoreData{public int seq;public ToolLabel[] logs;public string body;public bool masked,clipped;}
  internal sealed class DetailWindow:Form{
-  readonly DataSource source;
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int command);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  readonly IRecordSource source;
   int seq=-1,stamp;
   readonly ComboBox mode=new ComboBox(),records=new ComboBox();
   readonly TextBox output=new TextBox();
   readonly Button reveal=new Button(),retry=new Button();
   readonly Label info=new Label();
   readonly Timer status=new Timer{Interval=120};
-  bool clear,raw,loading,stale,closing,initialized;
+  bool clear,raw,loading,stale,closing,initialized,openedWithFocus;
   readonly float scale;
   readonly Action<string> trace;
-  DateTime releaseAt,startedAt,recordAt;
+  DateTime releaseAt,startedAt,recordAt,showCheckAt=DateTime.MaxValue;
   string state="new";
   public bool InCurrentChat{get{return !stale&&stamp==source.Serial;}}
   int D(double v){return (int)Math.Round(v*scale);}
-  public DetailWindow(DataSource s,float zoom,bool dark,Action<string> report){
+  public DetailWindow(IRecordSource s,float zoom,bool dark,Action<string> report){
    source=s;stamp=s.Serial;scale=Math.Max(1,Math.Min(4,zoom));trace=report;
    Text="对话阅读 · 扩展记录";StartPosition=FormStartPosition.Manual;
    AutoScaleMode=AutoScaleMode.None;ShowInTaskbar=true;MinimizeBox=MaximizeBox=true;
@@ -49,7 +50,9 @@ namespace SideRead {
    status.Tick+=(o,e)=>CheckState();
    FormClosing+=(o,e)=>{closing=true;status.Stop();};
    FormClosed+=(o,e)=>{Log("closed");source.Response-=OnReply;output.Clear();};
+   Activated+=(o,e)=>{openedWithFocus=true;};
    Deactivate+=(o,e)=>{
+     if(TopMost&&openedWithFocus&&!closing)TopMost=false;
      // A delayed response may arrive after focus leaves. Invalidate it too.
      if(raw&&!closing){seq=-1;output.Clear();RequestLog(false);}
    };
@@ -86,13 +89,14 @@ namespace SideRead {
       var b=VisibleBounds(work,Bounds,new Size(D(780),D(568)),D(10),!first);
       if(Bounds!=b)Bounds=b;
     }
-    // No owner: the non-activating outline is deliberately hidden while a
-    // different top-level window has focus. Never hide the details with it.
-    releaseAt=DateTime.UtcNow.AddMilliseconds(280);
+    // This is the primary, taskbar-visible window of the standalone viewer.
+    openedWithFocus=false;releaseAt=DateTime.UtcNow.AddMilliseconds(1400);
+    showCheckAt=DateTime.UtcNow.AddMilliseconds(220);status.Interval=100;
     recordAt=DateTime.UtcNow.AddMilliseconds(900);
     TopMost=true;
     if(!Visible)Show();
-    BringToFront();Activate();
+    if(!IsWindowVisible(Handle)&&WindowState!=FormWindowState.Minimized)ShowWindow(Handle,1);
+    BringToFront();Activate();openedWithFocus=ContainsFocus||GetForegroundWindow()==Handle;
     if(!allowed){initialized=true;stale=true;Stop("当前对话暂时无法匹配，请回到需要查看的对话后重试。","changed");retry.Enabled=mode.Enabled=records.Enabled=false;}
     else if(first){
       initialized=true;clear=true;mode.SelectedIndex=0;clear=false;
@@ -104,16 +108,25 @@ namespace SideRead {
   }
   void Log(string tag){
     if(trace==null||IsDisposed)return;
-    trace("event="+tag+" state="+state+" visible="+Visible+" front="+ContainsFocus+
+    trace("event="+tag+" state="+state+" visible="+Visible+" native="+(IsHandleCreated&&IsWindowVisible(Handle))+" front="+(IsHandleCreated&&GetForegroundWindow()==Handle)+" focus="+ContainsFocus+
           " onScreen="+Screen.AllScreens.Any(s=>s.WorkingArea.IntersectsWith(Bounds))+
           " category="+mode.SelectedIndex+" count="+records.Items.Count+" textLength="+output.TextLength+" loading="+loading);
   }
   void CheckState(){
     if(closing||IsDisposed)return;
     var now=DateTime.UtcNow;
-    if(TopMost&&now>=releaseAt)TopMost=false;
+    // A managed WinForms Visible flag can report true when Windows has
+    // actually hidden a window. Only recheck a recent explicit open request.
+    if(now>=showCheckAt){
+      showCheckAt=DateTime.MaxValue;
+      if(!closing&&IsHandleCreated&&!IsWindowVisible(Handle)&&WindowState!=FormWindowState.Minimized){
+        ShowWindow(Handle,1);Log("native-restore");
+      }
+    }
+    if(TopMost&&now>=releaseAt&&GetForegroundWindow()!=Handle&&!ContainsFocus)TopMost=false;
+    if(now>=releaseAt&&!loading&&status.Interval!=420)status.Interval=420;
     if(now>=recordAt){recordAt=DateTime.MaxValue;Log("settled");}
-    if(stamp!=0&&stamp!=source.Serial&&!stale){
+    if((source.Serial<0||stamp!=0&&stamp!=source.Serial)&&!stale){
       stale=true;Stop("聊天已切换，请回到需要查看的对话，重新打开扩展记录。","changed");
       retry.Enabled=mode.Enabled=records.Enabled=false;
       return;

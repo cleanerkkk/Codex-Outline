@@ -44,9 +44,11 @@ namespace SideRead {
    readonly QuestionCard popup=new QuestionCard();
    readonly ReaderMenu context=new ReaderMenu(192);
    public bool MenuVisible{get{return context.Visible;}}
+   public void EndMenu(){if(context.Visible)context.Close(ToolStripDropDownCloseReason.ItemClicked);}
    public void SetTheme(bool night){dark=night;popup.Hide();over=-2;Invalidate();}
    Target contextItem;
    public Action<Target> UserJump;
+   public Action OpenRecords;
    public bool IsPressing{get{return down>=0;}}
    protected override bool ShowWithoutActivation{get{return true;}}
    protected override CreateParams CreateParams{get{var c=base.CreateParams;c.ExStyle|=0x08000000|0x00000080;return c;}}
@@ -55,6 +57,8 @@ namespace SideRead {
     Text="对话阅读 · 问答";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;Cursor=Cursors.Hand;
     context.Add("复制问题原文",Symbol.Copy,(o,e)=>{if(contextItem!=null)try{Clipboard.SetDataObject(contextItem.Name,true,1,10);}catch{}});
     context.Add("定位到当前问题",Symbol.Locate,(o,e)=>{if(data!=null){first=data.Rail.Follow(first,selected);over=-2;Invalidate();}});
+    context.Split();
+    context.Add("扩展记录",Symbol.Details,(o,e)=>{var open=OpenRecords;if(open!=null)open();});
     context.Prepare(1,false);
     MouseLeave+=(s,e)=>{over=-2;down=-2;popup.Hide();Invalidate();};
     VisibleChanged+=(s,e)=>{if(!Visible){popup.Hide();down=over=-2;contextItem=null;}};

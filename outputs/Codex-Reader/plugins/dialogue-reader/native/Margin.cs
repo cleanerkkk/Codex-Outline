@@ -16,7 +16,7 @@ namespace SideRead {
   Native.R old;string note=null,metrics;volatile bool busy;IntPtr last;ToolTip tip=new ToolTip{InitialDelay=320,ReshowDelay=100,AutoPopDelay=5500};
   Font main,small,bold; float scale=1f; int header,row,pad;
   NotifyIcon tray;ReaderMenu menu;ReaderItem theme,pause,avoid,useRail,copyItem,extraItem;string menuTitle;
-  Point defaultPoint;bool canPlace;int resetCount,resetScans;long lastResetUs;DetailWindow details;readonly Annotation annotation=new Annotation();readonly Sections sections=new Sections(); readonly QuestionMap jumpMap=new QuestionMap();bool yielding,popupHidden;int lightReflows; EventWaitHandle close;
+  Point defaultPoint;bool canPlace;int resetCount,resetScans;long lastResetUs;RecordHost details;readonly Annotation annotation=new Annotation();readonly Sections sections=new Sections(); readonly QuestionMap jumpMap=new QuestionMap();bool yielding,popupHidden;int lightReflows; EventWaitHandle close;
   public MarginForm(string status,EventWaitHandle stop){
    close=stop;metrics=status;
    Text="对话阅读 · 左侧目录";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
@@ -43,7 +43,9 @@ namespace SideRead {
    menu.Add("退出对话阅读",Symbol.Exit,(o,e)=>Close());
    menu.Opening+=(o,e)=>{
      copyItem.Available=menu.SourceControl==this&&!String.IsNullOrEmpty(menuTitle);
-     extraItem.Available=view!=null&&view.Bound&&!suspended;
+     // The taskbar can itself take foreground before its menu opens.
+     // Always offer the entry and resolve the binding again at click time.
+     extraItem.Available=true;
      menu.Prepare(scale,dark);
    };
    menu.Closed+=(o,e)=>{tip.Active=true;tipIndex=-1;};
@@ -51,7 +53,7 @@ namespace SideRead {
    tray=new NotifyIcon{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application,Text="对话阅读 · 左侧目录（右键退出）",ContextMenuStrip=menu,Visible=true};
    tray.DoubleClick+=(o,e)=>{pause.Checked=!pause.Checked;};
    MouseLeave+=(o,e)=>{int before=hover;hover=-1;tipIndex=-1;tip.SetToolTip(this,null);InvalidateEntry(before);};
-   ticks.UserJump=Jump;source.Start();SetScale(1);clock.Interval=30;clock.Tick+=(o,e)=>Tick();clock.Start();
+   ticks.UserJump=Jump;ticks.OpenRecords=OpenExtras;source.Start();SetScale(1);clock.Interval=30;clock.Tick+=(o,e)=>Tick();clock.Start();
    var ready=Handle;
   }
   protected override bool ShowWithoutActivation{get{return true;}}
@@ -83,6 +85,7 @@ namespace SideRead {
   void Unlock(){pendingId=-1;pendingArticle=-1;pendingName="";landing=double.NaN;}
   void Tick(){
    if(close.WaitOne(0)){Close();return;}
+   if(details!=null)details.InvalidateIfChanged();
    if(menu.Visible||ticks.MenuVisible)return;
    if(position.TakeFailure()){note="位置已应用，但无法保存到磁盘";noticeUntil=DateTime.Now.AddSeconds(4);Invalidate();}
    if(position.Armed){
@@ -91,6 +94,16 @@ namespace SideRead {
    }
    if(note!=null&&DateTime.Now>=noticeUntil){note=null;Fit();}
    IntPtr h=Native.GetForegroundWindow();
+   if(details!=null&&details.ProcessId>0&&details.Running){
+     uint foregroundPid;Native.GetWindowThreadProcessId(h,out foregroundPid);
+     if(foregroundPid==details.ProcessId){
+       // Temporarily put only the two overlay windows away. Their lifecycle
+       // has no influence on the standalone records window.
+       if(Visible)Hide();if(ticks.Visible)ticks.Hide();
+       if(!suspended){generation++;suspended=true;clock.Interval=110;retiredAt=DateTime.Now;down=null;annotation.Reset();yielding=false;}
+       return;
+     }
+   }
    if(!suspended&&!pause.Checked&&view!=null&&Native.TransientOf(last,h)){
      Native.R pop;
      if(Native.GetWindowRect(h,out pop)){
@@ -438,6 +451,11 @@ namespace SideRead {
    if(bounds!=Bounds)Bounds=bounds;
    if(!Visible)Show();Invalidate();
   }
+  void ViewerFailed(){
+    try{if(!IsDisposed&&IsHandleCreated)BeginInvoke((Action)(()=>{
+       if(tray!=null)tray.ShowBalloonTip(3500,"扩展记录未能打开","独立窗口没有完成启动，请重新打开扩展记录。",ToolTipIcon.Warning);
+    }));}catch(InvalidOperationException){}
+  }
   bool extrasPending;
   void LogDetails(string status){
     if(metrics==null)return;
@@ -445,7 +463,7 @@ namespace SideRead {
   }
   void OpenExtras(){
     if(extrasPending||IsDisposed||!IsHandleCreated)return;
-    bool bound=view!=null&&view.Bound;
+    bool bound=view!=null&&view.Bound&&view.Current!=null&&(!suspended||(DateTime.Now-retiredAt).TotalSeconds<15);
     int expected=source.Serial;
     IntPtr target=view!=null?view.Current.Handle:IntPtr.Zero;
     Rectangle screen=target!=IntPtr.Zero?Screen.FromHandle(target).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -458,13 +476,19 @@ namespace SideRead {
       if(IsDisposed||Disposing)return;
       try{
         if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.ItemClicked);
-        if(details!=null&&!details.IsDisposed&&(!details.InCurrentChat||!bound))details.Close();
-        if(details==null||details.IsDisposed)details=new DetailWindow(source,scale,dark,metrics==null?null:(Action<string>)LogDetails);
-        else details.SetTheme(dark);
-        details.Present(screen,bound&&(expected==0||expected==source.Serial));
+        ticks.EndMenu();
+        bool allowed=bound&&expected>0&&source.Serial==expected;
+        if(details!=null&&(!details.Running||details.Serial!=source.Serial||details.Allowed!=allowed)){
+          details.Dispose();details=null;
+        }
+        if(details==null){
+          details=new RecordHost(source,allowed,LogDetails,ViewerFailed);
+          details.Start();
+        }
+        details.Present(screen,scale,dark);
       }catch(Exception err){
         LogDetails("event=open-error type="+err.GetType().Name);
-        if(details!=null&&!details.IsDisposed)details.Dispose();
+        if(details!=null)details.Dispose();
         details=null;
         tray.ShowBalloonTip(3500,"扩展记录未能打开","请在需要查看的本机聊天中重试。错误类型为 "+err.GetType().Name,ToolTipIcon.Warning);
       }
@@ -596,7 +620,7 @@ namespace SideRead {
       if(note!=null)Draw(g,note,small,gray,new Rectangle(pad,header+n*row,Width-pad*2,D(32)));
     }
   }
-  protected override void OnFormClosed(FormClosedEventArgs e){ticks.Close();ticks.Dispose();if(details!=null&&!details.IsDisposed)details.Close();tray.Visible=false;tray.Dispose();menu.Dispose();tip.Dispose();clock.Stop();clock.Dispose();position.Dispose();source.Dispose();base.OnFormClosed(e);Application.ExitThread();}
+  protected override void OnFormClosed(FormClosedEventArgs e){ticks.Close();ticks.Dispose();if(details!=null)details.Dispose();tray.Visible=false;tray.Dispose();menu.Dispose();tip.Dispose();clock.Stop();clock.Dispose();position.Dispose();source.Dispose();base.OnFormClosed(e);Application.ExitThread();}
 }
 class App {
  [STAThread]static void Main(string[] args){
