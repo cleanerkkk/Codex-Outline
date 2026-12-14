@@ -22,6 +22,7 @@ namespace SideRead {
    Text="对话阅读 · 左侧目录";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
    DoubleBuffered=true;SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint,true);
    AccessibleName="回答标题导航";
+   if(!String.IsNullOrEmpty(metrics))ReaderMenu.StateNotice=msg=>{try{File.AppendAllText(metrics+".menu",DateTime.Now.ToString("HH:mm:ss.fff")+" "+msg+Environment.NewLine,Encoding.UTF8);}catch{}};
    menu=new ReaderMenu();
    copyItem=menu.Add("复制小标题",Symbol.Copy,(o,e)=>{if(!String.IsNullOrEmpty(menuTitle))CopyText(menuTitle);});
    menu.Add("恢复目录默认位置",Symbol.Reset,(o,e)=>ResetPosition());

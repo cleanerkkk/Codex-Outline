@@ -30,7 +30,7 @@ namespace SideRead {
    }
  }
  internal sealed class PlainMenuRenderer:ToolStripRenderer {}
- internal sealed class ReaderMenu:ContextMenuStrip {
+ internal sealed partial class ReaderMenu:ContextMenuStrip {
    protected override Padding DefaultPadding{get{return new Padding(0,outer,0,outer);}}
    float z=1;bool night;bool laidOut;
    Font face;
@@ -39,7 +39,7 @@ namespace SideRead {
    readonly int logicalWidth;
    public bool Night{get{return night;}}
    public ReaderMenu(int dipWidth=224){
-     logicalWidth=dipWidth;
+     logicalWidth=dipWidth;AutoClose=true;
      Renderer=new PlainMenuRenderer();ShowImageMargin=false;ShowCheckMargin=false;
      ShowItemToolTips=false;DropShadowEnabled=true;TabStop=false;AutoSize=false;DoubleBuffered=true;
      AccessibleName="对话阅读菜单";
@@ -174,6 +174,10 @@ namespace SideRead {
      }
      g.Restore(st);
    }
-   protected override void Dispose(bool disposing){base.Dispose(disposing);if(disposing&&face!=null){face.Dispose();face=null;}}
+   protected override void Dispose(bool disposing){
+     if(disposing){StopWatching();if(popTimer!=null){popTimer.Dispose();popTimer=null;}}
+     base.Dispose(disposing);
+     if(disposing&&face!=null){face.Dispose();face=null;}
+   }
  }
 }
