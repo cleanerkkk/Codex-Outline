@@ -18,7 +18,8 @@ namespace SideRead {
      int width=Math.Min((int)(outline.Zoom*444),area.Right-at.X-16);
      if(width<140){Hide();return;}
      dark=night;question="第 "+ordinal+" 问   /   "+totalCount+"\r\n\r\n"+item.Name;offset=0;margin=(int)(outline.Zoom*14);
-     if(font!=null)font.Dispose();font=new Font("Microsoft YaHei UI",Math.Max(12,(int)(14*outline.Zoom)),FontStyle.Regular,GraphicsUnit.Pixel);
+     int sizePx=Math.Max(12,(int)(14*outline.Zoom));
+     if(font==null||font.Size!=sizePx){if(font!=null)font.Dispose();font=new Font("Microsoft YaHei UI",sizePx,FontStyle.Regular,GraphicsUnit.Pixel);}
      var size=TextRenderer.MeasureText(question,font,new Size(width-margin*2,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
      total=size.Height+margin*2;if(total>area.Height*.65){question="Shift + 滚轮可查看长问题\r\n"+question;total+=font.Height+margin/2;}
      int height=Math.Min((int)(area.Height*.65),Math.Max((int)(53*outline.Zoom),total));
@@ -41,7 +42,9 @@ namespace SideRead {
    Outline data;List<Target> qs=new List<Target>();int over=-2,selected=-1,first,down=-2;bool dark;Point press;
    int pressedId=-1;string pressedKey=null;
    readonly QuestionCard popup=new QuestionCard();
-   readonly ContextMenuStrip context=new ContextMenuStrip();
+   readonly ReaderMenu context=new ReaderMenu(192);
+   public bool MenuVisible{get{return context.Visible;}}
+   public void SetTheme(bool night){dark=night;popup.Hide();over=-2;Invalidate();}
    Target contextItem;
    public Action<Target> UserJump;
    public bool IsPressing{get{return down>=0;}}
@@ -50,8 +53,9 @@ namespace SideRead {
    protected override void WndProc(ref Message m){if(m.Msg==0x0021){m.Result=(IntPtr)3;return;}base.WndProc(ref m);}
    public Ticks(){
     Text="对话阅读 · 问答";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;Cursor=Cursors.Hand;
-    context.Items.Add("复制问题原文",null,(o,e)=>{if(contextItem!=null)try{Clipboard.SetText(contextItem.Name);}catch{}});
-    context.Items.Add("定位到当前问题",null,(o,e)=>{if(data!=null){first=data.Rail.Follow(first,selected);Invalidate();}});
+    context.Add("复制问题原文",Symbol.Copy,(o,e)=>{if(contextItem!=null)try{Clipboard.SetDataObject(contextItem.Name,true,1,10);}catch{}});
+    context.Add("定位到当前问题",Symbol.Locate,(o,e)=>{if(data!=null){first=data.Rail.Follow(first,selected);over=-2;Invalidate();}});
+    context.Prepare(1,false);
     MouseLeave+=(s,e)=>{over=-2;down=-2;popup.Hide();Invalidate();};
     VisibleChanged+=(s,e)=>{if(!Visible){popup.Hide();down=over=-2;contextItem=null;}};
    }
@@ -102,7 +106,7 @@ namespace SideRead {
    protected override void OnMouseUp(MouseEventArgs e){
      int n=At(e.Y);bool valid=down==n;down=-2;
      if(n<0||n>=qs.Count)return;
-     if(e.Button==MouseButtons.Right){contextItem=qs[n];popup.Hide();context.Show(this,e.Location);return;}
+     if(e.Button==MouseButtons.Right){contextItem=qs[n];popup.Hide();context.Prepare(data.Zoom,dark);context.Show(this,e.Location);return;}
      var pt=PointToScreen(e.Location);
      if(!valid||e.Button!=MouseButtons.Left||pressedId!=qs[n].Index||pressedKey!=qs[n].Key||Math.Abs(press.Y-pt.Y)>D(5)||Math.Abs(press.X-pt.X)>D(9))return;
      popup.Hide();over=-2;selected=n;Invalidate();Update();

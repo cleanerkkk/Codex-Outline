@@ -15,6 +15,43 @@ function estimateRows(text,role) {
  }
  return Math.round(rows*10)/10;
 }
+// Keep multiline math out of Markdown heading detection. For example a
+// display equation split at "=" must not turn its left side into a title.
+// Fences are left intact, and no user/assistant text on disk is rewritten.
+function outlineSource(src) {
+ if(!/\\\[|\$\$|\\begin\s*\{|\\\(/.test(src))return src;
+ const lines=src.split('\n');
+ let close='',fence='',start=-1;
+ for(let i=0;i<lines.length;i++){
+   const q=lines[i].replace(/^(?: {0,3}> ?)+/,'').trim();
+   const run=/^(\x60{3,}|~{3,})(.*)$/.exec(q);
+   if(fence){
+     if(run&&run[1][0]===fence[0]&&run[1].length>=fence.length&&!run[2].trim())fence='';
+     continue;
+   }
+   if(run&&!close){fence=run[1];continue;}
+   if(!close){
+     const open=/^(?:(?:[-+*]|\d+\.)\s+)?(\\\[|\$\$|\\\(|\\begin\s*\{(?:equation|align|aligned|alignat|gather|gathered|split|multline|displaymath|math|flalign|cases|[bpvV]?matrix)\*?\})/.exec(q);
+     if(!open)continue;
+     const mark=open[1];
+     close=mark==='\\['?'\\]':mark==='\\('? '\\)':mark==='$$'?'$$':mark.replace('begin','end');
+     start=i;
+     if(q.indexOf(close,open[0].length)<0)continue;
+   }else if(q.indexOf(close)<0){
+     // Incomplete streaming math must never swallow a later real heading.
+     if(/^#{1,6}\s+/.test(q)||run){start=-1;close='';if(run)fence=run[1];}
+     continue;
+   }
+   for(let j=start;j<=i;j++)lines[j]='';
+   close='';start=-1;
+ }
+ return lines.join('\n');
+}
+function headingLabel(token){
+ const setext=!/^ {0,3}#{1,6}(?:\s|$)/.test(token.raw||'');
+ if(setext&&/(?:\\\[|\$\$|\\(?:begin|operatorname|underbrace|overbrace|frac|boxed|left|right)\b)/.test(token.text))return '';
+ return text(token.text).replace(/\\\((.*?)\\\)/g,'$1').replace(/\\(?:mathrm|text|operatorname|mathbf)\{([^{}]+)\}/g,'$1');
+}
 function index(data){
   const items=[];
   for(const turn of data.turns){
@@ -31,14 +68,14 @@ function index(data){
         function walk(tokens){
           for(const t of tokens){
             if(t.type==='heading'){
-              const plain=text(t.text);if(plain){idx=row.heads.length;row.heads.push({title:plain.slice(0,230),level:t.depth});cue(t.text)}
+              const plain=headingLabel(t);if(plain){idx=row.heads.length;row.heads.push({title:plain.slice(0,230),level:t.depth});cue(t.text)}
             }else if(t.type==='list')t.items.forEach(e=>walk(e.tokens));
             else if(t.type==='blockquote')walk(t.tokens);
             else if(t.type==='table')for(const body of [t.header,...t.rows])body.forEach(c=>cue(c.text));
             else if(t.type!=='html'&&t.text)cue(t.text);
           }
         }
-        try{walk(lexer(it.text))}catch{}
+        try{walk(lexer(outlineSource(it.text)))}catch{}
         if(row.cues.length>850){const step=row.cues.length/850;row.cues=Array.from({length:850},(_,i)=>row.cues[Math.floor(i*step)])}
       }
       items.push(row);

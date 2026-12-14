@@ -10,6 +10,7 @@ namespace SideRead {
   DataSource source;int seq=-1,stamp;ComboBox mode=new ComboBox(),records=new ComboBox();
   TextBox output=new TextBox();Button reveal=new Button();Label info=new Label();
   bool clear,raw;int u=1;
+  public bool InCurrentChat{get{return stamp==source.Serial;}}
   public DetailWindow(DataSource s,float scale){
     source=s;stamp=s.Serial;u=Math.Max(1,(int)Math.Round(scale));
     Text="对话阅读 · 扩展";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
@@ -30,7 +31,7 @@ namespace SideRead {
     FormClosed+=(o,e)=>{source.Response-=OnReply;output.Clear();};
     Deactivate+=(o,e)=>{if(raw&&reveal.Visible)RequestLog(false);};
     KeyPreview=true;KeyDown+=(o,e)=>{if(e.KeyCode==Keys.Escape)Close();};
-    Shown+=(o,e)=>{mode.SelectedIndex=0;Place();};
+    Shown+=(o,e)=>{Place();BeginInvoke((Action)(()=>{if(!IsDisposed&&mode.SelectedIndex<0)mode.SelectedIndex=0;}));};
   }
   void Place(){
    int w=ClientSize.Width,h=ClientSize.Height,p=14*u;
@@ -49,17 +50,18 @@ namespace SideRead {
     seq=source.Request(stamp,"log",entry.id,raw);if(seq<0)info.Text="对话已切换，请重新打开扩展。";Place();
   }
   void OnReply(MoreData response){
-    if(IsDisposed)return;
+    if(IsDisposed||!IsHandleCreated)return;
+    if(response.body!=null)response.body=response.body.Replace("\r\n","\n").Replace('\r','\n').Replace("\n","\r\n");
     BeginInvoke((Action)(()=>{
       if(IsDisposed||response.seq!=seq||stamp!=source.Serial)return;
       if(response.logs!=null){
-        clear=true;records.Items.Clear();records.Items.AddRange(response.logs.Cast<object>().ToArray());clear=false;
+        clear=true;records.BeginUpdate();try{records.Items.Clear();records.Items.AddRange(response.logs);}finally{records.EndUpdate();clear=false;}
         if(records.Items.Count>0)records.SelectedIndex=0;
         else output.Text="本次对话尚无工具记录。";return;
       }
       reveal.Visible=response.masked;reveal.Text=raw?"重新遮住":"仅本条显示原文";
       info.Text=response.clipped?"原记录已截断，以下是保存下来的全部文字。":raw?"正在显示原文，请留意凭据。":mode.SelectedIndex==0?"自动遮挡可能遗漏敏感字段，复制前请检查。":"仅本机读取 · 当前对话";
-      output.Text=(response.body??"").Replace("\n","\n").Replace('\r','\n').Replace("\n","\n");output.SelectionStart=0;output.ScrollToCaret();Place();
+      output.Text=response.body??"";output.SelectionStart=0;output.ScrollToCaret();Place();
     }));
   }
  }

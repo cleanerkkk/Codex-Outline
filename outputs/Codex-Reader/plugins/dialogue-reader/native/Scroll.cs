@@ -7,6 +7,22 @@ using UI=System.Windows.Automation.AutomationElement;
 using Rect=System.Windows.Rect;
 namespace SideRead {
  class MoveResult{public bool Moved,Issued;public string Result="";public double Top,Final;}
+ // A single reading line shared by headings and questions. UIA uses
+ // physical screen pixels, so this inset is scaled exactly once.
+ internal static class Landing {
+   internal const double Inset=20;
+   internal static double Y(Scan s){
+     double top=s.Scroll.Box.IsEmpty||s.Scroll.Box.Height<=0?s.Frame.T+82*s.Dpi:s.Scroll.Box.Top;
+     return top+Inset*s.Dpi;
+   }
+   internal static double Distance(double height,double view){
+     return (height>0&&view>0&&view<100)?height*(100.0/view-1.0):0;
+   }
+   internal static double Percent(double current,double y,double goal,double length){
+     if(length<=0||Double.IsNaN(y)||Double.IsNaN(current)||Double.IsNaN(goal))return double.NaN;
+     return Math.Max(0,Math.Min(100,current+(y-goal)*100.0/length));
+   }
+ }
  class PageScroll{
    public UI Node;public ScrollPattern Pattern;
    public Rect Box;
@@ -34,7 +50,7 @@ namespace SideRead {
    }
    public PageScroll WithPercent(double value){var copy=(PageScroll)MemberwiseClone();copy.Percent=value;return copy;}
    public PageScroll Reflow(double percent,double size){var p=WithPercent(percent);p.View=size;return p;}
-   public double Distance(){return Node!=null&&View>0&&View<100?Box.Height*(100.0/View-1.0):0;}
+   public double Distance(){return Node==null?0:Landing.Distance(Box.Height,View);}
    public bool Read(out double y,out double size,bool verifySize=true){
     y=Percent;size=View;
     if(Pattern==null)return false;
@@ -51,18 +67,19 @@ namespace SideRead {
     try{
      var key=Scan.Normalize(t.Node.Current.Name);
      if(key!=t.Key||(!item.Message&&key!=item.Key)){result.Result="changed-target";return result;}
-     var v=scan.Scroll;double y=TopOf(t);result.Top=y;
-     var top=v.Node==null?scan.Frame.T+82*scan.Dpi:v.Box.Top;
-     var anchor=top+38*scan.Dpi;
-     if(!double.IsNaN(y)&&Math.Abs(y-anchor)<scan.Dpi*3){result.Moved=true;result.Result="already-aligned";result.Final=y;return result;}
+     var v=scan.Scroll;
+     double before=0,size=0;
+     bool ready=v.Node!=null&&v.Pattern!=null&&v.Read(out before,out size);
+     double y=TopOf(t);result.Top=y;
+     var anchor=Landing.Y(scan);var top=anchor-Landing.Inset*scan.Dpi;
+     if(!double.IsNaN(y)&&Math.Abs(y-anchor)<=Math.Max(1,scan.Dpi*.75)){result.Moved=true;result.Result="already-aligned";result.Final=y;return result;}
      // Decide before writing. Each user gesture can reach only one of these branches.
-     if(v.Node!=null&&!double.IsNaN(y)){
-      var p=(ScrollPattern)v.Node.GetCurrentPattern(ScrollPattern.Pattern);
-      double before=p.Current.VerticalScrollPercent,size=p.Current.VerticalViewSize;
+     if(ready&&!double.IsNaN(y)){
+      var p=v.Pattern;
       if(before>=0&&size>0&&size<100&&v.Box.Height>100){
-       double length=v.Box.Height*(100/size-1);
-       double aim=Math.Max(0,Math.Min(100,before+(y-anchor)*100/length));
-       if(Math.Abs(before-aim)<0.0001){result.Result="edge";result.Moved=y>=top&&y<v.Box.Bottom;result.Final=y;return result;}
+       double length=Landing.Distance(v.Box.Height,size);
+       double aim=Landing.Percent(before,y,anchor,length);
+       if(Math.Abs(before-aim)*length/100<.8){result.Result="edge";result.Moved=y>=top&&y<v.Box.Bottom;result.Final=y;return result;}
        if(Native.GetForegroundWindow()!=scan.Handle){result.Result="not-current";return result;}
        result.Issued=true;result.Result="percent";p.SetScrollPercent(ScrollPattern.NoScroll,aim);return result;
       }
@@ -74,9 +91,8 @@ namespace SideRead {
         result.Issued=true;result.Result="text-range";rng.ScrollIntoView(true);return result;
        }
      }
-     if(t.Node.TryGetCurrentPattern(ScrollItemPattern.Pattern,out o)&&Native.GetForegroundWindow()==scan.Handle){
-       result.Issued=true;result.Result="item";((ScrollItemPattern)o).ScrollIntoView();return result;
-     }
+     // ScrollItem can choose the bottom edge. Prefer keeping the user's
+     // position over an unpredictable jump when there is no top alignment API.
      result.Result="not-scrollable";
     }catch(Exception ex){result.Result=ex.GetType().Name;}
     return result;

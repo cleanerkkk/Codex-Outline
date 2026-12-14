@@ -1,11 +1,11 @@
 {
   "name": "dialogue-reader",
-  "version": "1.3.1",
-  "description": "在 Windows Codex 原聊天里按小标题定位，拖动回答目录摆放，短线居中并随当前问题分段显示。",
+  "version": "1.4.0",
+  "description": "在 Windows Codex 原聊天里按问题或小标题定位。支持顶部对齐、拖动与一键复位、深浅色菜单。",
   "skills": "./skills/",
   "interface": {
     "displayName": "对话阅读",
-    "shortDescription": "拖放章节目录，按问题和标题跳转",
+    "shortDescription": "阅读原对话，快速复位目录与定位章节",
     "longDescription": "在本机解析对话。拖动顶部六点或标题可以移动回答目录，短线固定。长对话分段展示，滚动时优先复用已测量的小标题位置。可选独立阅读面板。",
     "developerName": "本地工具",
     "category": "Productivity",

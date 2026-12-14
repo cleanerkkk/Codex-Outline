@@ -55,7 +55,7 @@ namespace SideRead {
    if(v.Node==null||d<=0||v.Percent<0)return;
    foreach(var q in view.Questions){
      if(q.Hit==null||q.Hit.Box.IsEmpty)continue;
-     double value=v.Percent/100*d+q.Hit.Box.Top-v.Box.Top-38*s.Dpi;
+     double value=v.Percent/100*d+q.Hit.Box.Top-Landing.Y(s);
      if(value>=-100*s.Dpi&&value<d+v.Box.Height)
         locations[q.Index]=Math.Max(0,Math.Min(1,value/d));
    }
@@ -70,10 +70,12 @@ namespace SideRead {
     distance=after;
   }
   internal static double Estimate(Item[] data,int target,Dictionary<int,double> known){
+   double exact;
+   if(target==0)return 0;
+   if(known.TryGetValue(target,out exact))return exact;
    double[] rows=new double[data.Length+1];
    for(int i=0;i<data.Length;i++)rows[i+1]=rows[i]+Math.Max(1,data[i].units);
-   int a=0,b=data.Length;double lo=0,hi=1,exact;
-   if(known.TryGetValue(target,out exact))return exact;
+   int a=0,b=data.Length;double lo=0,hi=1;
    foreach(var p in known){
     if(p.Key<target&&p.Key>=a){a=p.Key;lo=p.Value;}
     if(p.Key>target&&p.Key<b){b=p.Key;hi=p.Value;}
@@ -96,7 +98,7 @@ namespace SideRead {
     var index=Key(view.Data[item.Index]);
     if(item.Index!=0 && (index.Length==0||view.Data.Count(x=>x.role=="user"&&Key(x)==index)!=1))return result;
     try{
-      var known=Object.ReferenceEquals(view.Data,cached)?new Dictionary<int,double>(locations):new Dictionary<int,double>();
+      var known=Object.ReferenceEquals(view.Data,cached)?locations:new Dictionary<int,double>();
       double point=Estimate(view.Data,item.Index,known);
       if(Double.IsNaN(point)||point<0||point>1)return result;
       bool measured=known.ContainsKey(item.Index)||item.Index==0;
@@ -107,7 +109,12 @@ namespace SideRead {
       // verified text once. Stop if the reader moved or changed chat in between.
       if(Math.Abs(pc-point*100)>.01)v.Pattern.SetScrollPercent(ScrollPattern.NoScroll,100*point);
       if(measured)return new MoveResult{Result=item.Index==0?"first":"cached",Moved=true};
-      Thread.Sleep(135);
+      for(int pass=0;pass<5;pass++){
+        Thread.Sleep(pass==0?26:24);
+        if(!valid())return result;
+        double observed,extent;
+        if(v.Read(out observed,out extent)&&Math.Abs(observed-point*100)<Math.Max(.02,extent*.08))break;
+      }
       if(!valid()||!scan.SamePage())return result;
       double arrived,size;if(!v.Read(out arrived,out size)||Math.Abs(arrived-point*100)>Math.Max(.6,size*.58))return result;
       var now=Scan.Capture(scan.Handle);
