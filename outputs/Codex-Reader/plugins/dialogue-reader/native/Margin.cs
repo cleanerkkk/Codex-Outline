@@ -23,6 +23,7 @@ namespace SideRead {
    AccessibleName="回答标题导航";
    menu=new ContextMenuStrip();
    menu.Items.Add("扩展记录…",null,(o,e)=>OpenExtras());
+   menu.Opening+=(o,e)=>{menu.Items[0].Visible=view!=null&&view.Bound&&!suspended;};
    useRail=new ToolStripMenuItem("使用自定义问答短线"){CheckOnClick=true,Checked=true};
    useRail.CheckedChanged+=(o,e)=>{if(!useRail.Checked)ticks.Hide();Fit();};menu.Items.Add(useRail);
    avoid=new ToolStripMenuItem("批注时自动避让"){CheckOnClick=true,Checked=true};
@@ -72,10 +73,9 @@ namespace SideRead {
     if(!Capture||Native.GetForegroundWindow()!=last||!Visible)CancelDrag();
     else return;
    }
-   menu.Items[0].Visible=view!=null&&view.Bound;
    if(note!=null&&DateTime.Now>=noticeUntil){note=null;Fit();}
    IntPtr h=Native.GetForegroundWindow();
-   if(!pause.Checked&&view!=null&&Native.TransientOf(last,h)){
+   if(!suspended&&!pause.Checked&&view!=null&&Native.TransientOf(last,h)){
      Native.R pop;
      if(Native.GetWindowRect(h,out pop)){
        var rect=Rectangle.FromLTRB(pop.L,pop.T,pop.Rt,pop.B);
@@ -89,13 +89,13 @@ namespace SideRead {
    if(pause.Checked||!Native.IsCodex(h)){
      if(ticks.Visible)ticks.Hide();if(Visible)Hide();
     if(!suspended){
-      generation++;suspended=true;retiredAt=DateTime.Now;down=null;annotation.Reset();yielding=false;peek=DateTime.MinValue;Stats("inactive");
+      generation++;suspended=true;clock.Interval=150;retiredAt=DateTime.Now;down=null;annotation.Reset();yielding=false;peek=DateTime.MinValue;Stats("inactive");
     }
     if(view!=null&&DateTime.Now>retiredAt.AddMinutes(2)){view=null;last=IntPtr.Zero;sample=null;index=null;}
     return;
    }
    Native.R now;if(!Native.GetWindowRect(h,out now))return;
-   if(suspended){suspended=false;restored=true;peek=next=DateTime.MinValue;}
+   if(suspended){clock.Interval=30;suspended=false;restored=true;peek=next=DateTime.MinValue;}
    if(h!=last||now.L!=old.L||now.T!=old.T||now.Width!=old.Width||now.Height!=old.Height){
      if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;restored=false;view=null;index=null;
    }

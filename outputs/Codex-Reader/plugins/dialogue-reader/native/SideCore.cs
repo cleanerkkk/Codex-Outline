@@ -22,15 +22,20 @@ internal static class Native {
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w);
  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
  public static IntPtr Cached;static uint cachedProcess;
+ [ThreadStatic] static IntPtr ignoredWindow;
+ [ThreadStatic] static uint ignoredProcess;
  public static bool IsCodex(IntPtr hwnd){
   if(hwnd==IntPtr.Zero||IsIconic(hwnd)||!IsWindowVisible(hwnd))return false;
   uint pid;GetWindowThreadProcessId(hwnd,out pid); if (pid==0)return false;
   if(Cached==hwnd && pid==cachedProcess)return true;
+  if(ignoredWindow==hwnd&&ignoredProcess==pid)return false;
+  // On .NET Framework, ProcessName may enumerate the whole process list.
+  // Resolve each new foreground process only once, and never keep its name.
+  ignoredWindow=hwnd;ignoredProcess=pid;
   try{using(var p=Process.GetProcessById((int)pid)){
-   if(!String.Equals(p.ProcessName,"ChatGPT",StringComparison.OrdinalIgnoreCase)&&!String.Equals(p.ProcessName,"Codex",StringComparison.OrdinalIgnoreCase))return false;
    var f=p.MainModule.FileName;
    if(!Regex.IsMatch(f,@"\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\(?:ChatGPT|Codex)\.exe$",RegexOptions.IgnoreCase))return false;
-   Cached=hwnd;cachedProcess=pid;return true;
+   ignoredWindow=IntPtr.Zero;ignoredProcess=0;Cached=hwnd;cachedProcess=pid;return true;
   }}catch{return false;}
  }
  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr handle,uint flag);
