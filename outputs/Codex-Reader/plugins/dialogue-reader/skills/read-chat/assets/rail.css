@@ -1,0 +1,47 @@
+
+.cr{--paper:#fff;--ink:#252b2b;--sub:#63706e;--quiet:#788481;--line:#e5e9e7;--tint:#f7f9f8;--lift:#edf1ef;--spot:#e2f2ec;--strong:#106c56;--teal:#147a64;--soft:#d4eae1;--shadow:0 12px 42px #1f383a16,0 2px 7px #17302b08;--uitext:13px;--font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);font:400 var(--uitext)/1.5 var(--font);-webkit-font-smoothing:antialiased;text-align:left;letter-spacing:normal;color-scheme:light dark}
+@media(prefers-color-scheme:dark){.cr{--paper:#1d201f;--ink:#ebefed;--sub:#adb8b3;--quiet:#98a49f;--line:#353c39;--tint:#202523;--lift:#2d3532;--spot:#1c4036;--soft:#2b5045;--strong:#8fddbe;--teal:#59b99b;--shadow:0 12px 42px #0004}}
+.cr *,.cr *:before,.cr *:after{box-sizing:border-box}
+.cr [hidden]{display:none!important}
+.cr button,.cr input,.cr label{font:inherit;color:inherit}
+.cr button{border:0;cursor:pointer;background:none;transition:background-color .12s,color .12s;margin:0;padding:0;text-align:left;line-height:1.45}
+.cr button:disabled{cursor:default;opacity:.35}
+.cr button:focus-visible,.cr input:focus-visible,.cr summary:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.cr .iconbtn,.cr .letter{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;color:var(--sub);flex:none}
+.cr .iconbtn:hover:not(:disabled),.cr .letter:hover{background:var(--lift);color:var(--ink)}
+.cr svg{flex:none;display:block}
+.cr .rail{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--tint);color:var(--ink)}
+.cr .railhead,.cr .outhead{display:flex;align-items:center;gap:8px;flex:none;height:47px;margin:0 16px}
+.cr .railname,.cr .outhead h3{margin:0;font-weight:650;font-size:14px;letter-spacing:0;line-height:1.4}
+.cr .counter{font-size:11px;color:var(--quiet);font-variant-numeric:tabular-nums;margin-right:auto;white-space:nowrap}
+.cr .filterbox{height:33px;flex:none;background:var(--paper);border:1px solid var(--line);display:flex;align-items:center;gap:7px;border-radius:8px;color:var(--quiet);margin:0 12px 10px;padding:0 10px}
+.cr .filterbox:focus-within{border-color:var(--teal);box-shadow:0 0 0 2px var(--spot)}
+.cr .filterbox input{font-size:12px;color:var(--ink);background:none;border:0;outline:none!important;box-shadow:none;width:100%;min-width:0;height:100%;padding:0;line-height:normal}
+.cr .filterbox input::placeholder{color:var(--quiet)}
+.cr .navlist,.cr .outbody,.cr .rail-extra{scrollbar-width:thin;scrollbar-color:var(--line) transparent;overflow:auto;overscroll-behavior:contain}
+.cr .navlist{padding:1px 8px 14px;flex:1 1 auto;min-height:64px}
+.cr .entry,.cr .section-link{width:100%;display:flex;position:relative;align-items:flex-start;gap:9px;padding:8px;border-radius:7px;line-height:1.55}
+.cr .entry+.entry{margin-top:1px}
+.cr .entry:hover,.cr .section-link:hover{background:var(--lift)}
+.cr .entry.on,.cr .section-link.on{color:var(--strong);background:var(--spot)}
+.cr .entry.on .summary,.cr .section-link.on .section-title{font-weight:600}
+.cr .kind{display:inline-grid;place-items:center;color:var(--sub);background:var(--lift);height:19px;width:19px;flex:0 0 19px;border-radius:5px;font-size:11px;line-height:1;font-weight:550;margin-top:1px}
+.cr .answer .kind{background:var(--spot);color:var(--strong)}
+.cr .entry.on .kind{background:var(--teal);color:var(--paper)}
+.cr .summary,.cr .section-title{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;font-size:13px;min-width:0}
+.cr .badge{font-size:11px;flex:none;margin:2px 0 0 auto;color:var(--sub);background:var(--paper);padding:0 5px;border-radius:5px;font-variant-numeric:tabular-nums}
+.cr .outline{background:var(--tint);border-top:1px solid var(--line);flex:1 0 38%;min-height:0;max-height:53%;display:flex;flex-direction:column}
+.cr .outline.short{flex:0 0 auto;max-height:24%}
+.cr .outhead{height:43px;gap:7px;color:var(--ink)}
+.cr .outhead svg{color:var(--teal)}
+.cr .outhead h3{font-size:13px}
+.cr .outhead .counter{margin:0 2px 0 auto}
+.cr .outbody{padding:0 8px 13px}
+.cr .section-link{padding:7px 8px 7px calc(12px + var(--depth)*13px);gap:10px;color:var(--sub);align-items:flex-start}
+.cr .section-link .marker{margin-top:8px;width:5px;height:5px;flex:none;border-radius:50%;background:var(--quiet);opacity:.6}
+.cr .section-link.child .marker{height:1px;width:6px;margin-top:9px}
+.cr .section-link.on .marker{background:var(--teal);opacity:1}
+.cr .child .section-title{font-size:12px}
+.cr .empty{font-size:12px;line-height:1.7;margin:0;color:var(--quiet);padding:1px 9px 8px;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){.cr *{transition:none!important}}
+

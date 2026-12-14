@@ -1,0 +1,122 @@
+'use strict';
+const {Tail,findFile}=require('./transcript.cjs');
+const {lexer}=require('../assets/lib/marked.js');
+const id=process.env.CODEX_THREAD_ID||process.env.CODEX_SESSION_ID;
+const text=s=>String(s||'').replace(/!\[.*?\]\(.*?\)/g,'').replace(/\[(.*?)\]\([^\n]+?\)/g,'$1').replace(/[\x60*~]/g,'').replace(/^\s*(?:#+|[-•>])\s*/gm,'').replace(/\s+/g,' ').trim();
+function index(data){
+  const items=[];
+  for(const turn of data.turns){
+    for(const it of turn.items){
+      const row={id:it.id,role:it.role,label:it.role==='user'?it.text:text(it.text).slice(0,95),heads:[],cues:[]};
+      if(it.role==='assistant'){
+        let idx=-1;const keys=new Set();
+        const cue=t=>{
+          for(const piece of [t,...String(t).split(/\n|(?:\*\*|\x60|\]\([^)]*\))/)]){
+            const s=text(piece).slice(0,86);
+            if(s.length>=5&&!keys.has(s)){row.cues.push({text:s,h:idx});keys.add(s)}
+          }
+        };
+        function walk(tokens){
+          for(const t of tokens){
+            if(t.type==='heading'){
+              const plain=text(t.text);if(plain){idx=row.heads.length;row.heads.push({title:plain.slice(0,230),level:t.depth});cue(t.text)}
+            }else if(t.type==='list')t.items.forEach(e=>walk(e.tokens));
+            else if(t.type==='blockquote')walk(t.tokens);
+            else if(t.type==='table')for(const body of [t.header,...t.rows])body.forEach(c=>cue(c.text));
+            else if(t.type!=='html'&&t.text)cue(t.text);
+          }
+        }
+        try{walk(lexer(it.text))}catch{}
+        if(row.cues.length>850){const step=row.cues.length/850;row.cues=Array.from({length:850},(_,i)=>row.cues[Math.floor(i*step)])}
+      }
+      items.push(row);
+    }
+  }
+  return items;
+}
+
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const titleKey=s=>String(s||'').normalize('NFKC').replace(/[\u200b-\u200f\ufffc]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+function matchingId(index,candidates){
+  const exact=new Map();
+  for(const x of index){
+    if(!x.id||!x.thread_name)continue;
+    const key=titleKey(x.thread_name);if(key.length<2)continue;
+    if(!exact.has(key))exact.set(key,new Set());
+    exact.get(key).add(x.id);
+  }
+  for(const text of candidates){
+    const key=titleKey(text).replace(/^(?:codex|chatgpt)\s+[-—|]\s+/,'').replace(/\s+[-—|]\s+(?:codex|chatgpt)$/,'');
+    const found=exact.get(key);if(found&&found.size===1)return [...found][0];
+  }
+  return '';
+}
+if(require.main===module){
+  const home=process.env.CODEX_HOME||path.join(os.homedir(),'.codex');
+  const idx=path.join(home,'session_index.jsonl');
+  let active='',reader,prev='',threadNames=[],stamp=0,hints=[],matched=false,serial=0;
+  const completed=new Map();
+  function pollIndex(){
+    try{
+      const stat=fs.statSync(idx);
+      if(stamp===stat.mtimeMs)return;
+      const latest=new Map();
+      for(const l of fs.readFileSync(idx,'utf8').split('\n')){
+        if(!l.trim())continue;
+        try{const row=JSON.parse(l);if(row.id&&row.thread_name)latest.set(row.id,row)}catch{}
+      }
+      threadNames=[...latest.values()];stamp=stat.mtimeMs;
+    }catch{}
+  }
+  function select(target,identified){
+    if(!target)return;
+    if(target!==active){
+      try{reader=new Tail(findFile(target,home));}catch{return}
+      active=target;serial++;prev='';completed.clear();
+    }
+    if(matched!==identified)prev='';
+    matched=identified;
+  }
+  function refresh(){
+    try{
+      pollIndex();
+      const exact=matchingId(threadNames,hints);
+      if(exact)select(exact,true);
+      else if(!reader||hints.length)select(id,false);
+      if(!reader)return;
+      const db=reader.read();
+      const keys=db.turns.map(t=>t.items.map(m=>m.id+'-'+m.text.length).join(',')).join(':')+'|'+matched;
+      if(keys!==prev){
+        prev=keys;
+        const items=[];
+        for(const turn of db.summary().turns)for(const it of turn.items){
+          const cached=completed.get(it.id);
+          if(cached&&cached.original===it.text){items.push(cached.row);continue}
+          const row=index({turns:[{items:[it]}]})[0];
+          completed.set(it.id,{original:it.text,row});items.push(row);
+        }
+        process.stdout.write(JSON.stringify({items,matched,primary:active===id,serial})+'\n');
+      }
+    }catch{}
+  }
+  const input=require('node:readline').createInterface({input:process.stdin});
+  input.on('line',line=>{try{
+    const obj=JSON.parse(line);
+    if(obj.cmd==='header'&&Array.isArray(obj.values)){hints=obj.values.filter(v=>typeof v==='string'&&v.length<250).slice(0,22);refresh()}
+    if(obj.cmd==='extra'&&reader&&obj.serial===serial&&Number.isSafeInteger(obj.seq)){
+      const db=reader.read(), send=(a)=>process.stdout.write(JSON.stringify({extra:{seq:obj.seq,...a}})+'\n');
+      if(obj.mode==='list'){
+        const logs=Object.values(db.extra('tools')).flat().map((x,i)=>({id:x.id,label:(i+1)+'   '+x.name+'   '+(x.done?(x.length||0)+' 字符':'进行中')}));
+        send({logs});
+      }else if(obj.mode==='rules')send({body:db.extra('rules').join('\n\n')||'当前对话没有附带项目规则。'});
+      else if(obj.mode==='talk')send({body:Object.values(db.extra('talk')).flat().map((x,j)=>(j+1)+'  '+x.text).join('\n\n')||'当前对话没有公开进度记录。'});
+      else if(obj.mode==='log'&&/^l[0-9]+$/.test(obj.id)){
+        const log=db.getLog(obj.id,obj.raw===true);
+        if(log)send({body:'调用原文\r\n\r\n'+log.input+'\r\n\r\n────────\r\n\r\n返回内容\r\n\r\n'+log.output,masked:log.masked,clipped:log.clipped});
+      }
+    }
+  }catch{}});
+  input.on('close',()=>process.exit(0));process.stdout.on('error',()=>process.exit(0));
+  refresh();setInterval(refresh,1000);
+}
+module.exports={index,matchingId};

@@ -1,0 +1,43 @@
+# Staging, diagnostics, fixtures and application caches
+/work/
+/dist/
+**/node_modules/
+**/bin/
+**/obj/
+**/__pycache__/
+.vs/
+.vscode/
+.idea/
+*.log
+*.tmp
+*.pyc
+*.jsonl
+*.db
+*.sqlite*
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Generated artifacts
+*.zip
+*.bundle
+*.exe
+*.dll
+*.pdb
+*.lnk
+*.bak
+
+# Keep the project separate from other conversation deliverables
+/outputs/*
+!/outputs/Codex-Reader/
+!/outputs/ChatGPT-Outline/
+!/outputs/对话阅读-使用说明.md
+!/outputs/对话阅读-菜单预览.png
+

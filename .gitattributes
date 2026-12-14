@@ -1,0 +1,11 @@
+# Preserve release sources byte-for-byte, including vendored files.
+/outputs/** -text
+.gitignore text eol=lf
+.gitattributes text eol=lf
+README.md text eol=lf
+/tests/** text eol=lf
+*.cs diff=csharp
+*.png binary
+*.ico binary
+*.woff2 binary
+

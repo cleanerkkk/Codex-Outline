@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark">
+<title>对话阅读</title>
+<link rel="icon" href="/book.svg">
+<link rel="stylesheet" href="/lib/katex.min.css">
+<link rel="stylesheet" href="/rail.css">
+<link rel="stylesheet" href="/reader.css">
+<script defer src="/lib/marked.js"></script>
+<script defer src="/lib/purify.js"></script>
+<script defer src="/lib/katex.min.js"></script>
+<script defer src="/lib/auto-render.min.js"></script>
+<script defer src="/rail.js"></script>
+<script defer src="/reader.js"></script>
+</head>
+<body>
+<div id="reader" class="reader cr">
+<header class="toolbar">
+<button id="showNav" class="iconbtn" title="对话目录" aria-label="显示或收起目录"></button>
+<strong class="brand">对话阅读</strong><span class="sep"></span>
+<div id="where"></div>
+<div class="spacer"></div>
+<button id="back" class="iconbtn" title="回到跳转前的位置" disabled aria-label="回到跳转前的位置"></button>
+<button id="small" class="letter" aria-label="缩小正文" title="缩小正文">A−</button>
+<button id="large" class="letter" aria-label="放大正文" title="放大正文">A+</button>
+<button id="more" aria-haspopup="dialog" aria-expanded="false"></button>
+</header>
+<div id="bar"></div>
+<div class="layout">
+<div id="veil" hidden></div>
+<aside id="rail" aria-label="本次对话的目录"></aside>
+<main id="scroll" tabindex="0"><div id="pages"></div><footer id="foot"></footer></main>
+</div>
+<section id="options" hidden role="dialog" aria-label="扩展阅读选项">
+<h3>扩展</h3>
+<label><span><b>工具日志</b><small>按轮查看命令原文与返回内容</small></span><input type="checkbox" id="tools"></label>
+<label><span><b>项目规则</b><small>本次对话中提供的 AGENTS.md</small></span><input type="checkbox" id="rules"></label>
+<label><span><b>公开进度</b><small>助手在工作中公开的思路和说明</small></span><input type="checkbox" id="talk"></label>
+<div class="note">仅当前对话 · 本机读取</div>
+</section>
+<dialog id="log"><header><div><h3></h3><small></small></div><button class="iconbtn" aria-label="关闭记录" id="closeLog"></button></header><div id="logMsg"></div><section id="rawView"></section></dialog>
+<div id="notice" role="status" hidden></div>
+</div>
+</body></html>

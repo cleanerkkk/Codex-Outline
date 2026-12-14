@@ -1,0 +1,313 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Diagnostics;
+namespace SideRead {
+ internal class MarginForm: Form {
+  DataSource source=new DataSource();Item[] lastData;Ticks ticks=new Ticks();Entry sample;DateTime rescan=DateTime.MinValue;string lastClick="none";bool navigating; Outline view;bool questions=false,dark=false,compact=false; int hover=-1,first=0,tipIndex=-1,oldActive=-2;
+  System.Windows.Forms.Timer clock=new System.Windows.Forms.Timer();DateTime next=DateTime.MinValue,noticeUntil=DateTime.MinValue;
+  Native.R old;string note=null,metrics;volatile bool busy;IntPtr last;ToolTip tip=new ToolTip{InitialDelay=320,ReshowDelay=100,AutoPopDelay=5500};
+  Font main,small,bold; float scale=1f; int header,row,pad;
+  NotifyIcon tray;ContextMenuStrip menu; ToolStripMenuItem theme,pause,avoid;readonly Annotation annotation=new Annotation();readonly Sections sections=new Sections();bool yielding; EventWaitHandle close;
+  public MarginForm(string status,EventWaitHandle stop){
+   close=stop;metrics=status;
+   Text="对话阅读 · 左侧目录";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
+   DoubleBuffered=true;SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint,true);
+   AccessibleName="回答标题导航";
+   menu=new ContextMenuStrip();
+   menu.Items.Add("扩展记录…",null,(o,e)=>OpenExtras());
+   avoid=new ToolStripMenuItem("批注时自动避让"){CheckOnClick=true,Checked=true};
+   avoid.CheckedChanged+=(o,e)=>{annotation.Reset();yielding=false;Fit();};menu.Items.Add(avoid);
+   theme=new ToolStripMenuItem("深色外观"){CheckOnClick=true};
+   theme.CheckedChanged+=(o,e)=>{dark=theme.Checked;Invalidate();};menu.Items.Add(theme);
+   pause=new ToolStripMenuItem("暂停显示"){CheckOnClick=true};menu.Items.Add(pause);
+   menu.Items.Add("刷新目录",null,(o,e)=>{next=rescan=DateTime.MinValue;});
+   menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出左侧目录",null,(o,e)=>Close());
+   tray=new NotifyIcon{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application,Text="对话阅读 · 左侧目录（右键退出）",ContextMenuStrip=menu,Visible=true};
+   tray.DoubleClick+=(o,e)=>{pause.Checked=!pause.Checked;};
+   MouseLeave+=(o,e)=>{hover=-1;tipIndex=-1;tip.SetToolTip(this,null);Invalidate();};
+   ticks.UserJump=Jump;source.Start();SetScale(1);clock.Interval=65;clock.Tick+=(o,e)=>Tick();clock.Start();
+   var ready=Handle;
+  }
+  protected override bool ShowWithoutActivation{get{return true;}}
+  protected override CreateParams CreateParams{get{var c=base.CreateParams;c.ExStyle|=0x08000000|0x00000080;return c;}}
+  protected override void WndProc(ref Message m){if(m.Msg==0x0021){m.Result=(IntPtr)3;return;}base.WndProc(ref m);}
+  int D(double n){return (int)Math.Round(n*scale);}
+  void SetScale(float z){scale=z;pad=D(13);row=D(34);header=D(41);
+    if(main!=null){main.Dispose();small.Dispose();bold.Dispose();}
+    main=new Font("Microsoft YaHei UI",D(13),FontStyle.Regular,GraphicsUnit.Pixel);
+    small=new Font("Microsoft YaHei UI",D(12),FontStyle.Regular,GraphicsUnit.Pixel);
+    bold=new Font("Microsoft YaHei UI",D(13),FontStyle.Bold,GraphicsUnit.Pixel);
+  }
+  void Stats(string text){
+    if(string.IsNullOrEmpty(metrics))return;
+    try{File.WriteAllText(metrics,DateTime.Now.ToString("s")+" "+text,Encoding.UTF8);}catch{}
+  }
+  int generation,clickCount;Target down;Point downPoint;int pendingId=-1,pendingArticle=-1;
+  DateTime reportAt=DateTime.MinValue,guardUntil=DateTime.MinValue,peek=DateTime.MinValue;double landing=double.NaN;
+  string pendingName="";bool downHeader;int fullReads;DateTime lastWheel=DateTime.MinValue;
+  void Unlock(){pendingId=-1;pendingArticle=-1;pendingName="";landing=double.NaN;}
+  void Tick(){
+   if(close.WaitOne(0)){Close();return;}
+   if(menu.Visible)return;
+   menu.Items[0].Visible=view!=null&&view.Bound;
+   if(note!=null&&DateTime.Now>=noticeUntil){note=null;Fit();}
+   IntPtr h=Native.GetForegroundWindow();
+   if(pause.Checked||!Native.IsCodex(h)){
+     if(ticks.Visible)ticks.Hide();if(Visible)Hide();if(last!=IntPtr.Zero){generation++;down=null;view=null;annotation.Reset();yielding=false;last=IntPtr.Zero;Stats("inactive");}return;
+   }
+   Native.R now;if(!Native.GetWindowRect(h,out now))return;
+   if(h!=last||now.L!=old.L||now.T!=old.T||now.Width!=old.Width||now.Height!=old.Height){
+     if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;
+   }
+   bool letThrough=avoid.Checked&&view!=null&&view.Valid&&(view.Heads.Count>0||view.OfferList)&&view.Current.Handle==h&&annotation.HideFor(view.Current,Visible?Bounds:Rectangle.Empty,ticks.Visible?ticks.Bounds:Rectangle.Empty,down!=null||navigating);
+   if(letThrough!=yielding){
+     yielding=letThrough;
+     if(yielding){Hide();ticks.Hide();down=null;tip.Hide(this);}else Fit();
+     Stats("annotation-avoidance="+yielding+" visible="+Visible+" ticks="+ticks.Visible);
+   }
+   if(metrics!=null&&DateTime.Now>=reportAt){
+    reportAt=DateTime.Now.AddSeconds(3);
+    try{File.WriteAllText(metrics+".cost",annotation.Cost()+" hidden="+yielding+" visible="+Visible+" scans="+fullReads+" clicks="+clickCount+" selected="+oldActive,Encoding.UTF8);}catch{}
+   }
+   if(busy||navigating||down!=null||DateTime.Now<next)return;
+   var prior=view;var before=sample;var snap=source.Items;int epoch=generation;
+   bool fast=DateTime.Now<rescan&&prior!=null&&prior.Current.Handle==h&&Object.ReferenceEquals(snap,lastData);
+   bool inspect=DateTime.Now>=peek;
+   if(inspect)peek=DateTime.Now.AddMilliseconds(380);
+   busy=true;
+   ThreadPool.QueueUserWorkItem(o=>{
+    try{
+     Scan s=null;double delta=0;bool shift=false;bool pageChanged=false;
+     if(fast){
+       var origin=prior.Current;
+       if(inspect&&!origin.SamePage()){fast=false;pageChanged=true;}
+       if(fast){
+        double pc,size;
+        if(origin.Scroll.Read(out pc,out size)){
+          if(Math.Abs(size-origin.Scroll.View)>.003){fast=false;}
+          else{
+            delta=(origin.Scroll.Percent-pc)*origin.Scroll.Distance()/100.0;
+            if(Math.Abs(delta)<.9){busy=false;return;}
+            s=origin.Shift(delta);shift=true;
+          }
+        }else if(before!=null){
+          var yy=PageScroll.TopOf(before);
+          if(!Double.IsNaN(yy)){
+            delta=yy-before.Box.Top;
+            if(Math.Abs(delta)<1){busy=false;return;}
+            s=origin.Shift(delta);shift=true;
+          }
+        }
+       }
+     }
+     bool fresh=s==null;
+     if(fresh){s=Scan.Capture(h);fullReads++;if(s.Result=="ok")source.Header(s.Labels);}
+     var snapshot=source.Items;
+     int previous=prior!=null&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)?prior.Active:-1;
+     bool exact=source.Matched;
+     Outline layout;
+     bool sameLock=prior!=null&&pendingId>=0&&pendingArticle==prior.Active&&pendingId<prior.Heads.Count&&prior.Heads[pendingId].Key==pendingName;
+     bool drift=!Double.IsNaN(landing)&&Math.Abs(s.Scroll.Percent-landing)*s.Scroll.Distance()/100.0>16*s.Dpi;
+     if(drift&&sameLock){
+       double y=PageScroll.TopOf(prior.Heads[pendingId].Hit);
+       if(!Double.IsNaN(y)&&s.Scroll.Node!=null&&Math.Abs(y-(s.Scroll.Box.Top+38*s.Dpi))<12*s.Dpi)drift=false;
+     }
+     bool keep=sameLock&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)&&(!drift||DateTime.Now<guardUntil);
+     if(shift&&keep){
+       layout=prior; // User chose this destination. No need to identify it again.
+     }else{
+       layout=Outline.Create(s,snapshot,previous,exact);
+     }
+     if(IsDisposed)return;
+     BeginInvoke((Action)(()=>{
+      busy=false;
+      if(generation!=epoch||down!=null||navigating)return;
+      next=DateTime.Now;lastData=snapshot;
+      if(s.Result=="COMException"||s.Result=="ElementNotAvailableException"){rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(240);return;}
+      if(fresh)rescan=DateTime.MaxValue;
+      // A window with recycled, off-screen nodes may have no cached text here.
+      if(shift&&!keep&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
+        rescan=DateTime.MinValue;return;
+      }
+      if(shift&&keep){layout.Current=s;}
+      sample=s.Sample();
+      if(s.Scroll.Node==null&&sample==null){next=DateTime.Now.AddMilliseconds(900);rescan=DateTime.MinValue;}
+      if(pause.Checked||h!=Native.GetForegroundWindow()||last!=h||!layout.Valid){
+        if(Visible)Hide();if(ticks.Visible)ticks.Hide();view=h==last&&s.Result=="ok"?layout:null;
+        if(view==null)next=DateTime.Now.AddMilliseconds(850);return;
+      }
+      if(layout.Zoom!=scale)SetScale(layout.Zoom);
+      bool changed=view==null||view.Active!=layout.Active||view.Heads.Count!=layout.Heads.Count;
+      if(keep&&pendingId<layout.Heads.Count&&layout.Heads[pendingId].Key==pendingName){
+         foreach(var t in layout.Heads)t.Selected=t.Index==pendingId;
+         if(double.IsNaN(landing)||DateTime.Now<guardUntil)landing=s.Scroll.Percent;
+      }else if(pageChanged||drift||changed)Unlock();
+      if(pageChanged)sections.Reset();
+      sections.Apply(layout,fresh,keep?pendingId:-1);
+      view=layout;if(questions&&!view.OfferList)questions=false;
+      int active=Rows.FindIndex(x=>x.Selected);
+      bool isHover=Visible&&Bounds.Contains(Cursor.Position);
+      if(changed||active!=oldActive){
+        oldActive=active;
+        if((!isHover||changed)&&DateTime.Now>lastWheel.AddMilliseconds(900)){
+          if(changed||active<first||active>=first+MaxRows)first=Math.Max(0,active-Math.Max(1,MaxRows/3));
+        }
+      }
+      if(metrics!=null)Stats(s.Metrics()+string.Format(" bound={0} list={1} toc={2} mapped={3} active={4} selected={5} fresh={6} scans={7} identified={8} primary={9} headers={10} supplement={11} clicks={12} click={13}",layout.Bound,layout.List.Count,layout.Heads.Count,layout.Heads.Count(t=>t.Hit!=null),layout.Active,active,fresh,fullReads,exact,source.Primary,s.Labels.Count,layout.OfferList,clickCount,lastClick));
+      Fit();
+     }));
+    }catch(Exception ex){Stats("state="+ex.GetType().Name);busy=false;next=DateTime.Now.AddMilliseconds(260);rescan=DateTime.MinValue;}
+   });
+  }
+  void Jump(Target target){
+    if(navigating||view==null||!view.Valid||Native.GetForegroundWindow()!=view.Current.Handle)return;
+    var current=view;int epoch=++generation;clickCount++;navigating=true;lastClick="requested";note=null;
+    if(!target.Message){
+      pendingId=target.Index;pendingArticle=view.Active;pendingName=target.Key;landing=double.NaN;
+      foreach(var row in view.Heads)row.Selected=row.Index==target.Index;
+      sections.Select(target.Index);oldActive=target.Index;guardUntil=DateTime.Now.AddMilliseconds(210);Invalidate();Update();
+    }else Unlock();
+    ThreadPool.QueueUserWorkItem(o=>{
+     MoveResult result=PageScroll.Jump(current,target);
+     if(IsDisposed)return;
+     BeginInvoke((Action)(()=>{
+       navigating=false;
+       if(generation!=epoch)return;
+       if(!result.Issued&&!result.Moved){Unlock();Alert("未能定位 · 右键可复制文字");rescan=DateTime.MinValue;}
+       else if(target.Message){questions=false;first=0;rescan=DateTime.MinValue;}
+       if(result.Moved)landing=current.Current.Scroll.Percent;
+       guardUntil=DateTime.Now.AddMilliseconds(180);next=DateTime.Now;
+       if(metrics!=null)Stats("clicked="+clickCount+" target="+target.Index+" method="+result.Result+" scans="+fullReads);
+       Fit();
+     }));
+     if(!result.Issued)return;
+     Thread.Sleep(140);
+     double early=PageScroll.TopOf(target.Hit),newPos,sz;
+     bool have=current.Current.Scroll.Read(out newPos,out sz);
+     if(!IsDisposed)BeginInvoke((Action)(()=>{if(epoch==generation&&pendingId==target.Index&&have&&double.IsNaN(landing))landing=newPos;}));
+     Thread.Sleep(340);
+     if(IsDisposed||epoch!=generation)return;
+     double settled=PageScroll.TopOf(target.Hit);
+     lastClick=result.Result+" index="+target.Index+" y="+Math.Round(result.Top)+" first="+Math.Round(early)+" settled="+Math.Round(settled);
+     if(metrics!=null)Stats("clicks="+clickCount+" "+lastClick+" scans="+fullReads);
+    });
+  }
+
+  void Alert(string s){note=s;noticeUntil=DateTime.Now.AddSeconds(4);Fit();}
+  List<Target> Rows{get{return view==null?new List<Target>():questions?view.List:view.Heads;}}
+  int MaxRows{get{return view==null?0:Math.Max(1,(view.Height-header-pad)/row);}}
+  void Fit(){
+   if(view==null||!view.Valid)return;
+   if(yielding||Native.GetForegroundWindow()!=view.Current.Handle||pause.Checked){ticks.Hide();Hide();return;}
+   ticks.Render(view,dark,!view.OfferList);int count=Rows.Count;
+   if(count==0&&note==null){if(Visible)Hide();return;}
+   first=Math.Min(Math.Max(0,count-MaxRows),Math.Max(0,first));
+   var h=header+(compact?0:Math.Min(MaxRows,count)*row+((note!=null||count==0)?D(32):D(7)));
+   var bounds=new Rectangle(view.X,view.Y,view.Width,h);
+   if(bounds!=Bounds)Bounds=bounds;
+   if(!Visible)Show();Invalidate();
+  }
+  void OpenExtras(){if(view==null||!view.Bound||source.Serial==0)return;var form=new DetailWindow(source,scale);form.Show();}
+  void Switch(){
+    if(view==null)return;
+    if(!view.OfferList){compact=!compact;Fit();return;}
+    questions=!questions;compact=false;first=Math.Max(0,Rows.FindIndex(n=>n.Selected)-MaxRows/2);Fit();
+  }
+  protected override void OnMouseWheel(MouseEventArgs e){lastWheel=DateTime.Now;down=null;first-=Math.Sign(e.Delta)*2;Fit();}
+  protected override void OnMouseMove(MouseEventArgs e){
+    if(view==null)return;
+    Cursor=Cursors.Hand;int i=e.Y<header?-1:(e.Y-header)/row+first;
+    if(hover!=i){hover=i;Invalidate();}
+    if(i==tipIndex)return;tipIndex=i;
+    if(i>=0&&i<Rows.Count)tip.SetToolTip(this,Rows[i].Name+(Rows[i].Hit==null?"\n此段未在当前页面中加载。右键可复制文字。":""));
+    else tip.SetToolTip(this,"点击收起。右键打开扩展和选项。");
+  }
+  protected override void OnMouseDown(MouseEventArgs e){
+   base.OnMouseDown(e);down=null;downHeader=false;
+   if(e.Button!=MouseButtons.Left||view==null)return;
+   downPoint=PointToScreen(e.Location);downHeader=e.Y<header;
+   if(!downHeader){int i=(e.Y-header)/row+first;if(i>=0&&i<Rows.Count)down=Rows[i];}
+  }
+  protected override void OnMouseUp(MouseEventArgs e){
+   if(view==null)return;
+   if(e.Button==MouseButtons.Right){
+    int pos=e.Y>=header?(e.Y-header)/row+first:-1;
+    if(pos>=0&&pos<Rows.Count){
+      var it=Rows[pos];var actions=new ContextMenuStrip();
+      actions.Items.Add("复制当前文字",null,(s,a)=>{try{Clipboard.SetText(it.Name);}catch{}});
+      actions.Items.Add("退出左侧目录",null,(s,a)=>Close());
+      actions.Closed+=(s,a)=>actions.Dispose();actions.Show(this,e.Location);
+    }else menu.Show(this,e.Location);
+    return;
+   }
+   if(e.Button!=MouseButtons.Left)return;
+   var pressed=down;down=null;var pt=PointToScreen(e.Location);
+   if(Math.Abs(pt.Y-downPoint.Y)>D(6)||Math.Abs(pt.X-downPoint.X)>D(10))return;
+   if(e.Y<header&&downHeader){if(view.Bound&&Width>D(179)&&e.X>Width-D(83)&&e.X<=Width-D(36))OpenExtras();else{compact=!compact;Fit();}return;}
+   int i=(e.Y-header)/row+first;
+   if(i<0||i>=Rows.Count)return;
+   if(pressed!=null&&Object.ReferenceEquals(Rows[i],pressed))Jump(pressed);
+  }
+  protected override void OnPaintBackground(PaintEventArgs e){e.Graphics.Clear(dark?Color.FromArgb(32,33,35):Color.White);}
+  static void Draw(Graphics g,string text,Font font,Color ink,Rectangle box){
+    if(box.Width<2)return;
+    TextRenderer.DrawText(g,text,font,box,ink,TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+  }
+  protected override void OnPaint(PaintEventArgs e){
+    base.OnPaint(e);if(view==null)return;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+    Color ink=dark?Color.FromArgb(232,232,232):Color.FromArgb(39,43,44);
+    Color gray=dark?Color.FromArgb(169,172,175):Color.FromArgb(104,111,113);
+    Color active=dark?Color.FromArgb(127,214,187):Color.FromArgb(12,110,87);
+    Color divider=dark?Color.FromArgb(62,65,66):Color.FromArgb(232,235,235);
+    Color hoverbg=dark?Color.FromArgb(46,49,50):Color.FromArgb(246,248,248);
+    using(var line=new Pen(divider,Math.Max(1,D(0.8))))using(var secondary=new Pen(gray,Math.Max(1,D(1.25))))using(var spot=new SolidBrush(active))using(var hoverBrush=new SolidBrush(hoverbg)){
+      int mid=header/2;
+      for(int i=-1;i<2;i++)g.DrawLine(secondary,pad,mid+D(i*4),pad+D(11-i*2),mid+D(i*4));
+      string title=questions?"全部问答":"回答目录";
+      Draw(g,title,bold,ink,new Rectangle(pad+D(23),0,Width-D(80),header));
+      
+      if(view.Bound&&Width>D(179))Draw(g,"扩展",small,gray,new Rectangle(Width-D(80),0,D(42),header));
+      int ax=Width-D(18),dy=compact?1:-1;
+      g.DrawLines(secondary,new[]{new Point(ax-D(4),mid-D(2)*dy),new Point(ax,mid+D(2)*dy),new Point(ax+D(4),mid-D(2)*dy)});
+      if(compact)return;
+      var rows=Rows;int n=Math.Min(rows.Count-first,MaxRows);
+      if(n>0)g.DrawLine(line,pad,header+D(4),pad,header+n*row-D(4));
+      for(int j=0;j<n;j++){
+        int y=header+j*row;
+        Target v=rows[first+j];int inset=D(25+Math.Min(3,v.Level)*13);
+        if(j+first==hover)g.FillRectangle(hoverBrush,pad+D(3),y,Width-pad-D(4),row);
+        if(v.Selected)g.FillRectangle(spot,pad-D(1),y+D(5),D(2.5),row-D(10));
+        if(questions){Draw(g,v.Question?"问":"答",small,v.Selected?active:gray,new Rectangle(inset,y,D(24),row));inset+=D(23);}
+        Draw(g,v.Name,v.Selected?bold:main,v.Selected?active:(v.Level>0?gray:ink),new Rectangle(inset,y,Width-inset-pad,row));
+      }
+      if(rows.Count>n){int ymax=Math.Max(6,n*row);g.FillRectangle(hoverBrush,Width-D(3),header,D(2),ymax);g.FillRectangle(spot,Width-D(3),header+(int)(ymax*(double)first/rows.Count),Math.Max(1,D(1.5)),Math.Max(D(5),ymax*n/rows.Count));}
+      if(note!=null)Draw(g,note,small,gray,new Rectangle(pad,header+n*row,Width-pad*2,D(32)));
+    }
+  }
+  protected override void OnFormClosed(FormClosedEventArgs e){ticks.Close();ticks.Dispose();tray.Visible=false;tray.Dispose();clock.Stop();source.Dispose();base.OnFormClosed(e);Application.ExitThread();}
+}
+class App {
+ [STAThread]static void Main(string[] args){
+   try{Native.SetProcessDpiAwarenessContext((IntPtr)(-4));}catch{}
+   var key=@"Local\DialogueReader_Margin_"+Process.GetCurrentProcess().SessionId;
+   bool created=false;
+   using(var flag=new EventWaitHandle(false,EventResetMode.AutoReset,key,out created)){
+     if(args.Contains("--stop")){if(!created)flag.Set();return;}
+     if(!created){flag.Set();Thread.Sleep(420);}
+     Application.EnableVisualStyles();
+     Application.SetCompatibleTextRenderingDefault(false);
+     string stats=null;
+     if(args.Contains("--metrics"))stats=Path.Combine(Path.GetTempPath(),"dialogue-reader-layout-"+Process.GetCurrentProcess().Id+".txt");
+     using(var app=new MarginForm(stats,flag))Application.Run();
+   }
+ }
+}
+}

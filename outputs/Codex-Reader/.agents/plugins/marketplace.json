@@ -1,0 +1,20 @@
+{
+  "name": "dialogue-reader-local",
+  "interface": {
+    "displayName": "本机阅读工具"
+  },
+  "plugins": [
+    {
+      "name": "dialogue-reader",
+      "source": {
+        "source": "local",
+        "path": "./plugins/dialogue-reader"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
