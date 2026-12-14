@@ -30,7 +30,7 @@ namespace SideRead {
    extraItem=menu.Add("扩展记录",Symbol.Details,(o,e)=>OpenExtras());
    menu.Split();
    useRail=menu.Add("自定义问答短线",Symbol.Lines,null,true);useRail.Checked=true;
-   useRail.CheckedChanged+=(o,e)=>{if(!useRail.Checked)ticks.Hide();else if(view!=null&&Visible&&!suspended&&!yielding)ticks.Render(view,dark,false);else QueueFit();};
+   useRail.CheckedChanged+=(o,e)=>{if(!useRail.Checked)ticks.Hide();else QueueFit();};
    avoid=menu.Add("批注时自动避让",Symbol.Comment,null,true);avoid.Checked=true;
    avoid.CheckedChanged+=(o,e)=>{annotation.Reset();if(yielding){yielding=false;QueueFit();}};
    theme=menu.Add("深色外观",Symbol.Moon,null,true);
@@ -127,12 +127,12 @@ namespace SideRead {
    Native.R now;if(!Native.GetWindowRect(h,out now))return;
    if(suspended){clock.Interval=30;suspended=false;restored=true;peek=next=DateTime.MinValue;}
    if(h!=last||now.L!=old.L||now.T!=old.T||now.Width!=old.Width||now.Height!=old.Height){
-     if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;restored=false;view=null;index=null;
+     if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;restored=false;view=null;index=null;annotation.Reset();yielding=false;
    }
    bool letThrough=avoid.Checked&&view!=null&&view.Valid&&(view.Heads.Count>0||view.OfferList)&&view.Current.Handle==h&&annotation.HideFor(view.Current,Visible?Bounds:Rectangle.Empty,ticks.Visible?ticks.Bounds:Rectangle.Empty,down!=null||navigating);
    if(letThrough!=yielding){
      yielding=letThrough;
-     if(yielding){Hide();ticks.Hide();down=null;tip.Hide(this);}else Fit();
+     if(yielding){Hide();ticks.Hide();down=null;tip.Hide(this);tipIndex=-1;}else Fit();
      Stats("annotation-avoidance="+yielding+" visible="+Visible+" ticks="+ticks.Visible);
    }
    if(metrics!=null&&DateTime.Now>=reportAt){
@@ -433,7 +433,7 @@ namespace SideRead {
   bool IsGrip(int x,int y){return y>=0&&y<header&&x>=0&&x<Width-D(36)&&!IsExtras(x)&&!IsReset(x);}
   void Fit(bool localOnly=false){
    if(position.Armed||view==null||!view.Valid)return;
-   if(suspended||yielding||pause.Checked){ticks.Hide();Hide();return;}
+   if(suspended||yielding||popupHidden||pause.Checked){ticks.Hide();Hide();return;}
    if(Native.GetForegroundWindow()!=view.Current.Handle){if(menu.Visible||ticks.MenuVisible)return;ticks.Hide();Hide();return;}
    if(!localOnly)ticks.Render(view,dark,!view.OfferList||!useRail.Checked);
    int count=Rows.Count;

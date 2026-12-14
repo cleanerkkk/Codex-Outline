@@ -57,7 +57,7 @@ internal class Entry{
 internal class Scan {
  public List<Entry> Elements=new List<Entry>();
  public List<Rect> ContentControls=new List<Rect>();public List<string> Labels=new List<string>();
- public int DocCount,MainX,MainWidth,BodyX,BodyEnd,SideEnd,VisibleCount,TitleCount,Elapsed,EditX,EditY,EditWidth,Total;
+ public int DocCount,MainX,MainWidth,BodyX,BodyEnd,SideEnd,VisibleCount,TitleCount,Elapsed,EditX,EditY,EditWidth,EditHeight,Total;
  public IntPtr Handle;public Native.R Frame;public float Dpi;public UI Document;
  public int NativeNavCount,ButtonCount,PhysicalMarks;
  public Rect MarkerBounds=Rect.Empty;
@@ -100,7 +100,7 @@ internal class Scan {
     foreach(UI edit in doc.FindAll(TreeScope.Descendants,Is(ControlType.Edit))){
      Rect q=edit.Cached.BoundingRectangle;
      if(!q.IsEmpty&&q.Top>r.T+r.Height*.54&&q.Width>s.EditWidth&&q.Width>160*s.Dpi&&q.Top<r.B&&!edit.Cached.IsOffscreen){
-      s.EditX=(int)q.Left;s.EditY=(int)q.Top;s.EditWidth=(int)q.Width;
+      s.EditX=(int)q.Left;s.EditY=(int)q.Top;s.EditWidth=(int)q.Width;s.EditHeight=(int)q.Height;
      }
     }
    }
