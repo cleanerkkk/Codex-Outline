@@ -128,6 +128,13 @@ namespace SideRead {
    if(busy||navigating||ticks.IsPressing||down!=null||DateTime.Now<next)return;
    if(DateTime.Now>=movingUntil)next=DateTime.Now.AddMilliseconds(78);
    var prior=view;var before=sample;var snap=source.Items;int epoch=generation;
+   if(prior!=null&&source.Matched&&Outline.Waiting(snap)&&!Object.ReferenceEquals(snap,lastData)&&prior.Heads.Count>0){
+     var sc=prior.Current.Scroll;
+     double d=sc.Distance();double pos=d>0?sc.Percent-prior.Current.DisplayShift*100/d:sc.Percent;
+     if(Outline.NearEnd(pos,sc.View,sc.Box.Height,prior.Current.Dpi)){
+       Hide();tip.Hide(this);Unlock();sections.Reset();index=null;
+     }
+   }
    var reuse=pendingSnapshot!=null&&pendingSnapshot.Handle==h&&pendingSnapshot.Frame.Width==now.Width&&pendingSnapshot.Frame.L==now.L&&pendingSnapshot.Frame.T==now.T&&pendingSnapshot.Frame.Height==now.Height&&(DateTime.Now-pendingSnapshotAt).TotalMilliseconds<600?pendingSnapshot:null;
    pendingSnapshot=null;
    ScrollIndex localIndex=index;int selectedBefore=oldActive;bool locked=pendingId>=0;
@@ -150,7 +157,17 @@ namespace SideRead {
        if(fast){
         double pc,size;
         if(origin.Scroll.Read(out pc,out size,inspect||!Double.IsNaN(controlY))){
-          if(Math.Abs(size-origin.Scroll.View)>(Double.IsNaN(controlY)?.003:.000005)){
+          bool atPending=Outline.Waiting(snap)&&source.Matched&&Outline.NearEnd(pc,size,origin.Scroll.Box.Height,origin.Dpi);
+          if(atPending&&prior.Active==snap.Length-1&&prior.Heads.Count==0&&!returning){
+            // The viewport is following the same unfinished reply. Growth in
+            // streamed text has no title to resolve until a final answer arrives.
+            busy=false;return;
+          }
+          if(atPending&&prior.Active!=snap.Length-1){
+            delta=(origin.Scroll.Percent-pc)*origin.Scroll.Distance()/100.0;
+            s=origin.Shift(delta);s.Scroll=origin.Scroll.Reflow(pc,size);shift=true;
+          }
+          else if(Math.Abs(size-origin.Scroll.View)>(Double.IsNaN(controlY)?.003:.000005)){
             var after=origin.Scroll.Reflow(pc,size);
             growth=after.Distance()-origin.Scroll.Distance();
             double oldOffset=origin.Scroll.Percent*origin.Scroll.Distance()/100;
@@ -168,18 +185,22 @@ namespace SideRead {
           }
           else{
             delta=(origin.Scroll.Percent-pc)*origin.Scroll.Distance()/100.0;
-            if(Math.Abs(delta-origin.DisplayShift)<.9){
+            if(Outline.Waiting(snap)&&prior.Active==snap.Length-1&&!atPending&&
+                Outline.NearEnd(origin.Scroll.Percent,origin.Scroll.View,origin.Scroll.Box.Height,origin.Dpi)){
+              // On scrolling back, refresh text that may have been recycled.
+              fast=false;
+            }else if(Math.Abs(delta-origin.DisplayShift)<.9){
               if(!returning){busy=false;return;}
               BeginInvoke((Action)(()=>{busy=false;if(generation==epoch&&view==prior&&Native.GetForegroundWindow()==h&&!position.Armed){restored=false;quickResumes++;Fit();}}));
               return;
             }
             int at;
-            if(localIndex!=null&&localIndex.TryFind(delta,selectedBefore,out at)){
+            if(fast&&localIndex!=null&&localIndex.TryFind(delta,selectedBefore,out at)){
               double scrollPc=pc;
               BeginInvoke((Action)(()=>FastStep(prior,epoch,delta,scrollPc,at,locked)));
               return;
             }
-            s=origin.Shift(delta);shift=true;
+            if(fast){s=origin.Shift(delta);shift=true;}
           }
         }else if(before!=null){
           var yy=PageScroll.TopOf(before);
@@ -215,7 +236,9 @@ namespace SideRead {
        double y=PageScroll.TopOf(prior.Heads[pendingId].Hit);
        if(!Double.IsNaN(y)&&s.Scroll.Node!=null&&Math.Abs(y-Landing.Y(s))<12*s.Dpi)drift=false;
      }
-     bool keep=sameLock&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)&&(!drift||DateTime.Now<guardUntil);
+     bool pendingAtBottom=Outline.Waiting(snapshot)&&exact&&Outline.NearEnd(s.Scroll.Percent,s.Scroll.View,s.Scroll.Box.Height,s.Dpi);
+     if(pendingAtBottom&&prior!=null&&prior.Active!=snapshot.Length-1)widgetChange=false;
+     bool keep=!pendingAtBottom&&sameLock&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)&&(!drift||DateTime.Now<guardUntil);
      if(shift&&(keep||widgetChange)){
        layout=prior; // User chose this destination. No need to identify it again.
      }else{
@@ -238,7 +261,7 @@ namespace SideRead {
       if(fresh)rescan=DateTime.MaxValue;
       index=null;if(shift)movingUntil=DateTime.Now.AddMilliseconds(900);
       // A window with recycled, off-screen nodes may have no cached text here.
-      if(shift&&!keep&&!widgetChange&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
+      if(shift&&!keep&&!widgetChange&&!pendingAtBottom&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
         rescan=DateTime.MinValue;return;
       }
       if(shift&&widgetChange){
@@ -415,16 +438,37 @@ namespace SideRead {
    if(bounds!=Bounds)Bounds=bounds;
    if(!Visible)Show();Invalidate();
   }
+  bool extrasPending;
+  void LogDetails(string status){
+    if(metrics==null)return;
+    try{File.AppendAllText(metrics+".details",DateTime.Now.ToString("HH:mm:ss.fff")+" "+status+Environment.NewLine,Encoding.UTF8);}catch{}
+  }
   void OpenExtras(){
-    if(view==null||!view.Bound||source.Serial==0)return;
-    if(details!=null&&!details.IsDisposed){
-      if(details.InCurrentChat){
-        if(details.WindowState==FormWindowState.Minimized)details.WindowState=FormWindowState.Normal;
-        details.BringToFront();details.Activate();return;
+    if(extrasPending||IsDisposed||!IsHandleCreated)return;
+    bool bound=view!=null&&view.Bound;
+    int expected=source.Serial;
+    IntPtr target=view!=null?view.Current.Handle:IntPtr.Zero;
+    Rectangle screen=target!=IntPtr.Zero?Screen.FromHandle(target).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
+    LogDetails("event=request bound="+bound+" menu="+menu.Visible+" indexed="+(expected>0));
+    // Let the right-click menu finish closing before bringing up its own
+    // independent top-level window. The auto-hiding outline cannot own it.
+    extrasPending=true;
+    BeginInvoke((Action)(()=>{
+      extrasPending=false;
+      if(IsDisposed||Disposing)return;
+      try{
+        if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.ItemClicked);
+        if(details!=null&&!details.IsDisposed&&(!details.InCurrentChat||!bound))details.Close();
+        if(details==null||details.IsDisposed)details=new DetailWindow(source,scale,dark,metrics==null?null:(Action<string>)LogDetails);
+        else details.SetTheme(dark);
+        details.Present(screen,bound&&(expected==0||expected==source.Serial));
+      }catch(Exception err){
+        LogDetails("event=open-error type="+err.GetType().Name);
+        if(details!=null&&!details.IsDisposed)details.Dispose();
+        details=null;
+        tray.ShowBalloonTip(3500,"扩展记录未能打开","请在需要查看的本机聊天中重试。错误类型为 "+err.GetType().Name,ToolTipIcon.Warning);
       }
-      details.Close();
-    }
-    details=new DetailWindow(source,scale);details.Show();
+    }));
   }
   void Switch(){
     if(view==null)return;

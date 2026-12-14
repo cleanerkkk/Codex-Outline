@@ -1,6 +1,6 @@
 {
   "name": "dialogue-reader",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "在 Windows Codex 原聊天里按问题或小标题定位。支持顶部对齐、拖动与一键复位、深浅色菜单。",
   "skills": "./skills/",
   "interface": {

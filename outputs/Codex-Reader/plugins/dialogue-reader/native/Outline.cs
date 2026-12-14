@@ -12,7 +12,7 @@ using Rect=System.Windows.Rect;
 namespace SideRead {
 public class Cue {public string text;public int h;}
 public class Chapter {public string title;public int level;}
-public class Item {public double units;public string id,role,label;public Chapter[] heads;public Cue[] cues;}
+public class Item {public bool pending;public double units;public string id,role,label;public Chapter[] heads;public Cue[] cues;}
 class Target{
  public string Name,Key;public int Level,Index;public Entry Hit;public bool Question,Selected,Message;
  public Target(string label,Entry x,int level,bool selected){Name=label;Key=Scan.Normalize(label);Hit=x;Level=level;Selected=selected;}
@@ -77,6 +77,27 @@ class Outline {
    }
    return matches;
  }
+ internal static bool Waiting(Item[] data){
+   return data!=null&&data.Length>0&&data[data.Length-1].pending&&data[data.Length-1].role=="user";
+ }
+ internal static bool NearEnd(double percent,double size,double height,float dpi){
+   if(percent<0||size<=0||size>=100||height<=0)return false;
+   double travel=Landing.Distance(height,size);
+   // A single wheel notch in a short thread can cover most of its scroll
+   // range. Do not take that explicit scroll back as following the tail.
+   double tolerance=Math.Min(.12*travel,Math.Max(18*dpi,.035*height));
+   return percent>=99.9999||(100-percent)*travel/100.0<=tolerance;
+ }
+ internal static bool FollowLatest(Scan s,Item[] data,Entry prompt,bool exactChat){
+   if(!Waiting(data))return false;
+   bool atEnd=NearEnd(s.Scroll.Percent,s.Scroll.View,s.Scroll.Box.Height,s.Dpi);
+   if(exactChat&&(atEnd||s.Scroll.View>=100))return true;
+   if(prompt==null||prompt.Box.IsEmpty)return false;
+   double y=s.Scroll.Box.Height>0?s.Scroll.Box.Top:s.Frame.T+82*s.Dpi;
+   double h=s.Scroll.Box.Height>0?s.Scroll.Box.Height:s.Frame.Height-130*s.Dpi;
+   if(prompt.Visible&&(atEnd||s.Scroll.View>=100||prompt.Box.Top<=y+Math.Max(80*s.Dpi,h*.33)))return true;
+   return exactChat&&s.Scroll.Percent>=0&&prompt.Box.Bottom<=y;
+ }
  public static Outline Create(Scan scan,Item[] data,int prefer=-1,bool exactChat=false){
   var state=new Outline{Current=scan,Zoom=scan.Dpi,Data=data};
   var r=scan.Frame;var z=scan.Dpi;int left=scan.BodyX;
@@ -102,6 +123,11 @@ class Outline {
     hit=new Mark{Number=prefer,Header=-1,Row=vis.FirstOrDefault()??all[0]};matches.Add(hit);
   }
   var questionHits=QuestionMap.Pair(data,all,scan);
+  if(Waiting(data)&&FollowLatest(scan,data,questionHits[data.Length-1],exactChat)){
+    // A still-visible heading from the last answer does not belong to this question.
+    hit=new Mark{Number=data.Length-1,Header=-1,Row=questionHits[data.Length-1]};
+    mountedOnly=false;
+  }
   if(hit!=null){
     state.Bound=true;int n=hit.Number;
     if(data[n].role=="user"){

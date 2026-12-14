@@ -105,6 +105,15 @@ if(require.main===module){
   const idx=path.join(home,'session_index.jsonl');
   let active='',reader,prev='',threadNames=[],stamp=0,hints=[],matched=false,serial=0;
   const completed=new Map();
+  let watcher=null,timer=null;
+  function watchActive(file){
+    if(watcher)watcher.close();
+    watcher=null;
+    try{
+      watcher=fs.watch(file,{persistent:false},()=>{if(!timer)timer=setTimeout(()=>{timer=null;refresh()},85)});
+      watcher.on('error',()=>{});
+    }catch{}
+  }
   let dirty=true,lastBytes=-1,lastFile='';
   function pollIndex(){
     try{
@@ -122,7 +131,7 @@ if(require.main===module){
     if(!target)return;
     if(target!==active){
       try{reader=new Tail(findFile(target,home));}catch{return}
-      active=target;serial++;prev='';completed.clear();
+      active=target;serial++;prev='';completed.clear();watchActive(reader.file);
     }
     if(matched!==identified)prev='';
     matched=identified;
@@ -139,7 +148,7 @@ if(require.main===module){
       const bytes=fs.statSync(reader.file).size;
       if(reader.file===lastFile&&bytes===lastBytes&&prev)return;
       const db=reader.read();lastFile=reader.file;lastBytes=reader.size;
-      const keys=db.turns.map(t=>t.items.map(m=>m.id+'-'+m.text.length).join(',')).join(':')+'|'+matched;
+      const keys=db.turns.map(t=>(t.status||'')+':'+(t.items.length?t.items:t.legacy).map(m=>m.id+'-'+m.text.length).join(',')).join(':')+'|'+matched;
       if(keys!==prev){
         prev=keys;
         const items=[];
@@ -148,6 +157,10 @@ if(require.main===module){
           if(cached&&cached.original===it.text){items.push(cached.row);continue}
           const row=index({turns:[{items:[it]}]})[0];
           completed.set(it.id,{original:it.text,row});items.push(row);
+        }
+        const tail=items[items.length-1];
+        if(tail&&tail.role==='user'&&db.cur&&['active','stopped'].includes(db.cur.status)){
+          items[items.length-1]={...tail,pending:true};
         }
         process.stdout.write(JSON.stringify({items,matched,primary:active===id,serial})+'\n');
       }
@@ -171,6 +184,8 @@ if(require.main===module){
     }
   }catch{}});
   input.on('close',()=>process.exit(0));process.stdout.on('error',()=>process.exit(0));
+  // The active file watcher drives quick updates. This fallback also handles
+  // imported files and machines where file notifications are unavailable.
   refresh();setInterval(refresh,1000);
 }
 module.exports={index,matchingId};
