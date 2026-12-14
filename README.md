@@ -1,30 +1,38 @@
 # 对话阅读
 
-Windows 桌面插件在 Codex 聊天旁显示问答短线和可拖动的章节目录。浏览器扩展在 ChatGPT 网页内提供导航。日常操作请看[使用说明](outputs/对话阅读-使用说明.md)。
+**长对话按提问定位，长回答按章节跳转。**
 
-| 位置 | 内容 |
-| --- | --- |
-| [Codex-Reader](outputs/Codex-Reader) | 桌面插件的本地市场、C# 源码、技能与阅读面板 |
-| [ChatGPT-Outline](outputs/ChatGPT-Outline) | 可直接在 Chrome / Edge 中加载的网页版扩展 |
-| [tests](tests) | 独立测试，使用合成数据 |
+对话阅读是为 Windows 版 Codex 设计的桌面浮层。它用自定义短线覆盖 Codex 左侧原有的问答跳转区，在短线与正文之间的留白里显示当前回答的目录。所有跳转都在原对话中完成，无需修改 Codex 客户端。
 
-## 从源码构建
+<table>
+  <tr>
+    <th width="50%">回答目录</th>
+    <th width="50%">问答短线</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/answer-outline.png" width="326" alt="回答目录列出五个小标题，第一节「重新设计右键菜单」以绿色高亮"></td>
+    <td align="center"><img src="docs/images/question-rail.png" width="116" alt="问答短线显示第 58 至 72 问，第 65 问对应的短线更长、颜色更深"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p>图中这条回答分为五节。绿色的<strong>「一、重新设计右键菜单」</strong>标出了当前阅读位置。即使正文只显示第一节，其余四节也都在目录里。</p>
+      <p>目录按完整回答中的 Markdown 小标题分层。滚动时，高亮跟着当前章节移动。换到另一条回答，目录也随之切换。没有小标题时，目录自动隐藏。</p>
+    </td>
+    <td width="50%" valign="top">
+      <p>每条短线对应一次提问。图中底部的 <strong>58–72</strong> 表示当前列出了第 58 到第 72 问，中间那条深色长线对应<strong>第 65 问</strong>。</p>
+      <p>短线从第一问起就会出现，连续追问也各占一条。短线区可以独立滚动，悬停时会显示问题原文。翻找旧问题时，正文仍停在原处。</p>
+    </td>
+  </tr>
+</table>
 
-桌面端使用 Windows x64、.NET Framework 4.8 和 Node.js。打开 [native 目录](outputs/Codex-Reader/plugins/dialogue-reader/native) 中的 PowerShell，运行 `.\build.ps1`。构建结果在插件的 `skills/read-chat/scripts` 目录中。然后按照使用说明注册本地插件。网页版不需要编译。
+## 右键菜单
 
-## 查看历史
-
-前 8 个版本标签由保存的安装包还原。提交时间是导入时间，每个版本提交的说明里保留了原安装包的 SHA-256 校验值。
-
-- `git log --oneline` 查看历次改动。
-- `git tag` 查看版本标签。
-- `git diff --stat v1.4.2 v1.4.3` 查看两个版本之间改了哪些文件。
-- `git status` 检查尚未提交的改动。
-
-Git 保留源码、资源和构建脚本。编译结果与安装包留在本机，切换源码版本不会自动替换正在运行的程序。需要试用旧版时，建议在单独目录中构建，避免影响正在使用的插件。
-
-## 开发检查
-
-在仓库根目录运行 `.\tests\check.ps1`。默认检查布局、拖动、问答定位、章节对齐、交互表格和 Markdown 标题提取。临时文件放在已忽略的 `work` 下。
-
-可选的 `.\tests\check.ps1 -Menus` 还会打开透明的测试菜单，测试期间短暂启用菜单的鼠标和 Esc 处理。测试不会读取你的真实对话。
+<table>
+  <tr>
+    <td width="24%" align="center"><img src="docs/images/context-menu.png" width="174" alt="右键菜单中的目录复位、刷新、扩展记录、批注避让和外观设置"></td>
+    <td>
+      <p>回答目录可以单独移动或复位，左侧短线留在原处。也可以保留 Codex 原有的问答导航，只让浮层显示回答目录。</p>
+      <p>菜单还提供批注时自动避让、深色外观和暂停显示等选项。「扩展记录」会在独立窗口中展示当前对话的工具日志、项目规则和公开进度。</p>
+    </td>
+  </tr>
+</table>
