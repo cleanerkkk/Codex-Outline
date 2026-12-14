@@ -33,16 +33,30 @@ internal static class Native {
    Cached=hwnd;cachedProcess=pid;return true;
   }}catch{return false;}
  }
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr handle,uint flag);
+ public static bool TransientOf(IntPtr parent,IntPtr popup){
+   if(parent==IntPtr.Zero||popup==parent||popup==IntPtr.Zero||IsIconic(parent)||!IsWindowVisible(parent))return false;
+   uint host,other;GetWindowThreadProcessId(parent,out host);GetWindowThreadProcessId(popup,out other);
+   if(host==0||host!=other)return false;
+   for(int i=0;i<4&&popup!=IntPtr.Zero;i++){
+     popup=GetWindow(popup,4);
+     if(popup==parent)return true;
+   }
+   return false;
+ }
  public static float Zoom(IntPtr h){try{return Math.Max(1f,GetDpiForWindow(h)/96f);}catch{return 1f;}}
 }
 internal class Entry{
  public UI Node;public Rect Box;public string Text="",Key="";public int Level,Pos;public bool Visible;
 }
 internal class Scan {
- public List<Entry> Elements=new List<Entry>();public List<string> Labels=new List<string>();
+ public List<Entry> Elements=new List<Entry>();
+ public List<Rect> ContentControls=new List<Rect>();public List<string> Labels=new List<string>();
  public int DocCount,MainX,MainWidth,BodyX,BodyEnd,SideEnd,VisibleCount,TitleCount,Elapsed,EditX,EditY,EditWidth,Total;
  public IntPtr Handle;public Native.R Frame;public float Dpi;public UI Document;
- public int NativeNavCount,ButtonCount,PhysicalMarks;public bool NativeNav,NavChecked,Readable;public static bool HasPositiveCheck;public string Result;public UI Root;public PageScroll Scroll=new PageScroll();
+ public int NativeNavCount,ButtonCount,PhysicalMarks;
+ public Rect MarkerBounds=Rect.Empty;
+ public UI FirstMarker; public Rect FirstMarkerBox=Rect.Empty;public string Result;public UI Root;public PageScroll Scroll=new PageScroll();
  public static string Normalize(string x){
   if(string.IsNullOrEmpty(x))return "";
   var sb=new StringBuilder();foreach(char ch in x){if(Char.IsLetterOrDigit(ch))sb.Append(Char.ToLowerInvariant(ch)); if(sb.Length>=300)break;}return sb.ToString();
@@ -69,6 +83,12 @@ internal class Scan {
    var topArea=new List<Entry>();
    var db=doc.Current.BoundingRectangle;
    s.MainX=(int)db.Left;s.MainWidth=(int)db.Width;
+   foreach(UI child in docs){
+    try{
+      Rect cr=child.Current.BoundingRectangle;
+      if(!cr.IsEmpty&&cr.Width>=80*s.Dpi&&cr.Height>=20*s.Dpi&&cr.Width<db.Width*.96&&cr.Height<db.Height*1.5)s.ContentControls.Add(cr);
+    }catch{}
+   }
    // No input content is read. Only use geometry to bound the available margin.
    var geo=new CacheRequest();geo.Add(UI.BoundingRectangleProperty);geo.Add(UI.IsOffscreenProperty);
    using(geo.Activate()){
@@ -80,13 +100,17 @@ internal class Scan {
     }
    }
    var c=new CacheRequest();c.Add(UI.BoundingRectangleProperty);c.Add(UI.ControlTypeProperty);c.Add(UI.NameProperty);c.Add(UI.HeadingLevelProperty);c.Add(UI.IsOffscreenProperty);
-   var cond=new OrCondition(Is(ControlType.Text),Is(ControlType.Group),Is(ControlType.Button),new PropertyCondition(UI.NameProperty,"用户消息"),new PropertyCondition(UI.NameProperty,"User messages"));
-   var markerPositions=new List<Rect>();
+   var cond=new OrCondition(Is(ControlType.Text),Is(ControlType.Group),Is(ControlType.Button),Is(ControlType.ComboBox),Is(ControlType.Table),Is(ControlType.DataGrid),new PropertyCondition(UI.NameProperty,"用户消息"),new PropertyCondition(UI.NameProperty,"User messages"));
+   var markerPositions=new List<Rect>();Rect labelled=Rect.Empty;
    using(c.Activate()){
     var rows=doc.FindAll(TreeScope.Descendants,cond);s.Total=rows.Count;
     for(int i=0;i<rows.Count;i++){
      try{
      var node=rows[i];Rect box=node.Cached.BoundingRectangle;string text=node.Cached.Name??"";
+     if(node.Cached.ControlType==ControlType.ComboBox||node.Cached.ControlType==ControlType.Table||node.Cached.ControlType==ControlType.DataGrid){
+      if(!box.IsEmpty&&box.Width>0&&box.Height>0)s.ContentControls.Add(box);
+      continue;
+     }
      int level=ToLevel(node.GetCachedPropertyValue(UI.HeadingLevelProperty));
      bool vis=!node.Cached.IsOffscreen&&!box.IsEmpty&&box.Width>0&&box.Height>0&&box.Bottom>db.Top&&box.Top<db.Bottom;
      if(vis&&box.Bottom<r.T+110*s.Dpi&&box.Height<49*s.Dpi&&text.Length>1&&text.Length<230&&box.Left>r.L+15*s.Dpi)
@@ -95,8 +119,14 @@ internal class Scan {
        s.ButtonCount++;
        if(!box.IsEmpty&&box.Height>=6*s.Dpi&&box.Height<=16*s.Dpi&&box.Width>=22*s.Dpi&&box.Width<=48*s.Dpi&&box.Left>db.Left&&box.Left<s.EditX-100*s.Dpi)markerPositions.Add(box);
      }
-     if(!box.IsEmpty&&box.Bottom>=db.Top&&box.Top<=db.Bottom&&box.Width<200*s.Dpi&&Regex.IsMatch(text.Trim(),@"^(?:跳转到用户消息\s*\d+|跳至(?:用戶|使用者)訊息\s*\d+|跳至已加入書籤的第\s*\d+|Jump to user message\s*\d+)",RegexOptions.IgnoreCase)){s.NativeNav=true;s.NativeNavCount++;continue;}
-     if(vis&&box.Width<180*s.Dpi&&(text=="用户消息"||text=="用戶訊息"||text=="使用者訊息"||text=="User messages"))s.NativeNav=true;
+     if(!box.IsEmpty&&box.Bottom>=db.Top&&box.Top<=db.Bottom&&box.Width<200*s.Dpi&&Regex.IsMatch(text.Trim(),@"^(?:跳转到用户消息\s*\d+|跳至(?:用戶|使用者)訊息\s*\d+|跳至已加入書籤的第\s*\d+|Jump to user message\s*\d+)",RegexOptions.IgnoreCase)){
+       if(box.Height>0&&box.Width>0&&box.Left>=db.Left-2&&box.Right<=db.Right+2){
+         if(s.FirstMarker==null){s.FirstMarker=node;s.FirstMarkerBox=box;}
+         s.MarkerBounds.Union(box);s.NativeNavCount++;
+       }
+       continue;
+     }
+     if(vis&&box.Width<180*s.Dpi&&(text=="用户消息"||text=="用戶訊息"||text=="使用者訊息"||text=="User messages"))labelled=box;
      if(node.Cached.ControlType==ControlType.Button)continue;
      if(level>0)s.TitleCount++;if(vis)s.VisibleCount++;
      if(string.IsNullOrWhiteSpace(text)||box.IsEmpty&&level==0)continue;
@@ -107,11 +137,11 @@ internal class Scan {
      }catch(COMException){continue;}catch(ElementNotAvailableException){continue;}
     }
    }
-   s.PhysicalMarks=markerPositions.GroupBy(x=>Math.Round(x.Left/s.Dpi)).Select(g=>g.Count()).DefaultIfEmpty(0).Max();
-   if(s.NativeNavCount>0)HasPositiveCheck=true;
-   if(s.PhysicalMarks>=3)s.NativeNav=true;
-   s.Readable=s.Total>5&&s.EditWidth>0&&s.ButtonCount>=4&&s.DocCount>0;
-   s.NavChecked=s.NativeNav||(HasPositiveCheck&&s.Readable&&s.PhysicalMarks==0);
+   // Original controls supply placement only. Questions and jumps use our own index.
+   var strip=markerPositions.GroupBy(x=>Math.Round(x.Left/s.Dpi)).OrderByDescending(g=>g.Count()).FirstOrDefault();
+   if(strip!=null)s.PhysicalMarks=strip.Count();
+   if(!labelled.IsEmpty&&labelled.Width<=66*s.Dpi&&labelled.Width>=8*s.Dpi&&labelled.Height>0
+      &&(s.MarkerBounds.IsEmpty||s.MarkerBounds.IntersectsWith(labelled)))s.MarkerBounds.Union(labelled);
    var positions=s.Elements.Where(x=>x.Visible&&x.Box.Left>s.MainX+24*s.Dpi&&x.Box.Width>18*s.Dpi&&x.Box.Top>r.T+48*s.Dpi&&x.Box.Bottom<r.B-52*s.Dpi).ToList();
    var column=positions.Where(x=>x.Key.Length>=7&&x.Box.Left>s.MainX+Math.Min(65*s.Dpi,s.MainWidth*.09)&&x.Box.Left<s.MainX+s.MainWidth*.73).GroupBy(x=>(int)(Math.Round(x.Box.Left/(16*s.Dpi)))).OrderByDescending(g=>g.Sum(e=>Math.Min(75,e.Key.Length)+(e.Level>0?25:0))).FirstOrDefault();
    if(s.EditWidth>220*s.Dpi){
@@ -123,6 +153,12 @@ internal class Scan {
     if(x.Box.Right<s.BodyX-32*s.Dpi&&x.Box.Left<s.BodyX-76*s.Dpi&&x.Box.Top>r.T+r.Height*.18&&x.Box.Bottom<r.B-r.Height*.16)s.SideEnd=Math.Max(s.SideEnd,(int)x.Box.Right);
    }
    if(s.BodyX<=s.MainX)s.Result="no-margin";else s.Scroll=PageScroll.Identify(s);
+   if(s.MarkerBounds.IsEmpty&&strip!=null&&strip.Count()>=3&&s.Scroll.Node!=null){
+    var ordered=strip.OrderBy(x=>x.Top).ToArray();
+    if(ordered[0].Left>=s.Scroll.Box.Left&&ordered[0].Left<s.Scroll.Box.Left+60*s.Dpi&&
+       ordered.Skip(1).Select((v,i)=>Math.Abs(v.Top-ordered[i].Bottom)).All(g=>g<5*s.Dpi))
+      foreach(var mark in ordered)s.MarkerBounds.Union(mark);
+   }
    double floor=s.Scroll.Node==null?r.T+76*s.Dpi:Math.Min(r.T+90*s.Dpi,s.Scroll.Box.Top+3*s.Dpi);
    double startX=s.Scroll.Node==null?Math.Max(s.SideEnd,r.L):s.Scroll.Box.Left;
    foreach(var candidate in topArea.Where(e=>e.Box.Top<floor&&e.Box.Left>=startX-3*s.Dpi&&e.Box.Left<Math.Max(s.EditX,startX+450*s.Dpi)).OrderBy(e=>e.Box.Left))
@@ -134,19 +170,42 @@ internal class Scan {
     double y=Frame.T+Frame.Height*.4;
     return Elements.Where(e=>e.Visible&&!e.Box.IsEmpty&&e.Box.Left>=BodyX-22*Dpi&&e.Box.Left<BodyEnd&&e.Box.Width>25*Dpi&&e.Box.Top>Frame.T+65*Dpi&&e.Box.Top<Frame.B-160*Dpi).OrderBy(e=>Math.Abs(e.Box.Top-y)).FirstOrDefault();
  }
- public bool SamePage(){try{return Root!=null&&Document!=null&&Labels.Count>=2&&Root.Current.Name==Labels[0]&&Document.Current.Name==Labels[1];}catch{return false;}}
- public Scan Shift(double delta){
+ public bool SamePage(){
+  try{
+   if(Root==null||Document==null||Labels.Count<2||Root.Current.Name!=Labels[0]||Document.Current.Name!=Labels[1])return false;
+   if(Scroll.Node!=null){
+    Rect b=Scroll.Node.Current.BoundingRectangle;
+    if(b.IsEmpty||Math.Abs(b.Left-Scroll.Box.Left)>Dpi*3||Math.Abs(b.Width-Scroll.Box.Width)>Dpi*4)return false;
+   }
+   if(FirstMarker!=null){
+    Rect marker=FirstMarker.Current.BoundingRectangle;
+    if(marker.IsEmpty||Math.Abs(marker.Left-FirstMarkerBox.Left)>Dpi*2||Math.Abs(marker.Top-FirstMarkerBox.Top)>Dpi*3)return false;
+   }
+   return true;
+  }catch{return false;}
+ }
+ public bool IsControl(double x,double y){
+    return ContentControls.Any(b=>!b.IsEmpty&&b.Contains(x,y));
+ }
+ public Scan Shift(double delta,double pivot=Double.PositiveInfinity,double growth=0){
     Scan c=(Scan)MemberwiseClone();c.Elements=new List<Entry>(Elements.Count);
+    c.ContentControls=new List<Rect>(ContentControls.Count);
+    foreach(var entry in ContentControls){
+      var q=entry;
+      if(q.Top>pivot)q.Offset(0,growth);
+      else if(q.Bottom>=pivot&&q.Height>40*Dpi)q.Height=Math.Max(1,q.Height+growth);
+      q.Offset(0,delta);c.ContentControls.Add(q);
+    }
     foreach(Entry e in Elements){
       if(e.Box.IsEmpty||e.Box.Left<BodyX-42*Dpi||e.Box.Left>BodyEnd){c.Elements.Add(e);continue;}
-      var b=e.Box;b.Offset(0,delta);
+      var b=e.Box;b.Offset(0,delta+(b.Top>pivot?growth:0));
       c.Elements.Add(new Entry{Text=e.Text,Key=e.Key,Level=e.Level,Pos=e.Pos,Box=b,Node=e.Node,Visible=b.Bottom>=Frame.T+51*Dpi&&b.Top<(EditY!=0?EditY-30*Dpi:Frame.B-80*Dpi)});
     }
     if(Scroll.Distance()>0)c.Scroll=Scroll.WithPercent(Scroll.Percent-delta*100.0/Scroll.Distance());
     return c;
  }
  public string Metrics(){
-  return string.Format("status={0} size={1}x{2} scale={3} documents={4} texts={5} visible={6} headings={7} docX={8} editX={9} editWidth={10} textX={11} leftEnd={12} ms={13}",Result,Frame.Width,Frame.Height,Dpi,DocCount,Total,VisibleCount,TitleCount,MainX-Frame.L,EditX-Frame.L,EditWidth,BodyX-Frame.L,SideEnd-Frame.L,Elapsed)+string.Format(" scrolls={0} height={1:F1} percent={2:F2} size={3:F2}",Scroll.Count,Scroll.Node==null?0:Scroll.Box.Height,Scroll.Percent,Scroll.View)+" nav="+(NativeNav?"native":NavChecked?"absent":"unknown")+" markerCount="+NativeNavCount+" buttons="+ButtonCount+" narrow="+PhysicalMarks+" confirmed="+HasPositiveCheck;
+  return string.Format("status={0} size={1}x{2} scale={3} documents={4} texts={5} visible={6} headings={7} docX={8} editX={9} editWidth={10} textX={11} leftEnd={12} ms={13}",Result,Frame.Width,Frame.Height,Dpi,DocCount,Total,VisibleCount,TitleCount,MainX-Frame.L,EditX-Frame.L,EditWidth,BodyX-Frame.L,SideEnd-Frame.L,Elapsed)+string.Format(" scrolls={0} height={1:F1} percent={2:F2} size={3:F2}",Scroll.Count,Scroll.Node==null?0:Scroll.Box.Height,Scroll.Percent,Scroll.View)+" widgets="+ContentControls.Count+" markerCount="+NativeNavCount+" buttons="+ButtonCount+" narrow="+PhysicalMarks+" markerBounds="+(MarkerBounds.IsEmpty?"none":MarkerBounds.ToString());
  }
 }
 }

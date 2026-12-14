@@ -12,7 +12,7 @@ using Rect=System.Windows.Rect;
 namespace SideRead {
 public class Cue {public string text;public int h;}
 public class Chapter {public string title;public int level;}
-public class Item {public string id,role,label;public Chapter[] heads;public Cue[] cues;}
+public class Item {public double units;public string id,role,label;public Chapter[] heads;public Cue[] cues;}
 class Target{
  public string Name,Key;public int Level,Index;public Entry Hit;public bool Question,Selected,Message;
  public Target(string label,Entry x,int level,bool selected){Name=label;Key=Scan.Normalize(label);Hit=x;Level=level;Selected=selected;}
@@ -29,11 +29,10 @@ class Outline {
   int active=qs.FindLastIndex(v=>v.Index<=Active);return active<0?0:active;
  }}
  public int X,Y,Width,Height,Active=-1;public float Zoom;public Item[] Data;public int Article=-1;
- public bool Bound,Valid;public Scan Current;public bool OfferList{get{
-   if(!Bound||Current.NativeNav||Current.PhysicalMarks!=0||List.Count==0)return false;
-   int questions=Questions.Count;
-   return questions>=1&&questions<=3&&(Current.Readable||Current.NavChecked);
- }} 
+ public bool Bound,Valid;public Scan Current;
+ public RailLayout Rail=new RailLayout();
+ public bool OfferList{get{return Bound&&Rail.Visible;}}
+ public bool HasTitleSpace{get{return Width>0&&Height>0;}}
  static bool Same(string a,string b){
   if(string.IsNullOrEmpty(a)||string.IsNullOrEmpty(b))return false;
   return a==b||(Math.Min(a.Length,b.Length)>=7&&(a.StartsWith(b,StringComparison.Ordinal)||b.StartsWith(a,StringComparison.Ordinal)));
@@ -95,6 +94,7 @@ class Outline {
   if(hit==null&&exactChat&&prefer>=0&&prefer<data.Length&&all.Count>0&&data[prefer].role=="assistant"){
     hit=new Mark{Number=prefer,Header=-1,Row=vis.FirstOrDefault()??all[0]};matches.Add(hit);
   }
+  var questionHits=QuestionMap.Pair(data,all,scan);
   if(hit!=null){
     state.Bound=true;int n=hit.Number;
     if(data[n].role=="user"){
@@ -108,8 +108,7 @@ class Outline {
     int min=0,max=Int32.MaxValue;
     for(int i=0;i<data.Length;i++){
       var it=data[i];string key=Scan.Normalize(it.label);
-      var a=Find(all,key,chosen);
-      if(a==null&&it.role=="user"&&key.Length>=8)a=all.FirstOrDefault(x=>x.Key.Length>=8&&(key.StartsWith(x.Key,StringComparison.Ordinal)||x.Key.StartsWith(key.Substring(0,Math.Min(14,key.Length)),StringComparison.Ordinal)));
+      var a=it.role=="user"?questionHits[i]:Find(all,key,chosen);
       if(a==null&&it.heads.Length>0)a=Find(all,Scan.Normalize(it.heads[0].title),chosen);
       if(a==null&&it.cues.Length>0)a=Find(all,Scan.Normalize(it.cues[0].text),chosen);
       if(i<n&&a!=null&&a.Pos<chosen)min=Math.Max(min,a.Pos+1);
@@ -137,7 +136,16 @@ class Outline {
     }
     if(chosenHead>=0&&chosenHead<state.Heads.Count)state.Heads[chosenHead].Selected=true;
   }
-  if(!state.Bound&&exactChat)return state;
+  if(!state.Bound&&exactChat&&data.Length>0){
+    // A turn may contain only tool activity on screen. Keep all questions
+    // available whenever the foreground conversation is identified.
+    state.Bound=true;
+    state.Active=prefer>=0&&prefer<data.Length?prefer:0;
+    for(int j=0;j<data.Length;j++){
+      var item=data[j];
+      state.List.Add(new Target(item.label,item.role=="user"?questionHits[j]:Find(all,Scan.Normalize(item.label)),0,j==state.Active){Index=j,Question=item.role=="user",Message=true});
+    }
+  }
   if(!state.Bound){
     var headers=all.Where(e=>e.Level>0&&e.Text.Length<300&&!e.Box.IsEmpty&&Math.Abs(e.Box.Left-left)<90*z&&e.Box.Height>7*z&&e.Box.Width>2*z).ToList();
     if(headers.Count==0)return state;
@@ -159,13 +167,16 @@ class Outline {
     int baseLevel=hs.Min(x=>x.Level);var active=hs.LastOrDefault(x=>x.Box.Top<=line);
     foreach(var e in hs)state.Heads.Add(new Target(e.Text,e,Math.Max(0,e.Level-baseLevel),e==active){Index=state.Heads.Count});
   }
-  int nativeEdge=side==x0?(int)(85*z):(int)(80*z);
-  int width=Math.Min((int)(256*z),left-side-nativeEdge-(int)(35*z));
-  if(width<128*z)return state;
-  state.Width=width;state.X=(int)(left-33*z-width);
-  state.Y=(int)(r.T+Math.Max(90*z,Math.Min(189*z,r.Height*.176)));
-  state.Height=Math.Min((int)(r.Height*.63),(int)(r.B-state.Y-104*z));
-  state.Valid=state.Height>=75*z&&(state.List.Count+state.Heads.Count>0);
+  if(state.Bound)state.Rail=RailLayout.Calculate(scan,state.Questions.Count);
+  int titleEdge=Math.Max(side+(int)(80*z),state.Rail.Visible?state.Rail.Bounds.Right+(int)(12*z):side);
+  if(!scan.MarkerBounds.IsEmpty)titleEdge=Math.Max(titleEdge,(int)Math.Ceiling(scan.MarkerBounds.Right+12*z));
+  int width=Math.Min((int)(256*z),left-titleEdge-(int)(34*z));
+  if(width>=128*z){
+    state.Width=width;state.X=(int)(left-33*z-width);
+    state.Y=(int)(r.T+Math.Max(90*z,Math.Min(189*z,r.Height*.176)));
+    state.Height=Math.Min((int)(r.Height*.63),(int)(r.B-state.Y-104*z));
+  }
+  state.Valid=state.OfferList||(state.Height>=75*z&&state.Heads.Count>0);
   return state;
  }
 }

@@ -8,6 +8,10 @@ namespace SideRead {
   string articleKey="";int index=-1,width;double height;IntPtr hwnd;
   internal int Active{get{return index;}}
   internal void Select(int value){index=value;}
+  internal void Reflow(double boundary,double change,double newHeight) {
+    foreach(int i in starts.Keys.ToArray())if(starts[i]>boundary)starts[i]+=change;
+    height=newHeight;
+  }
   internal void Reset(){starts.Clear();articleKey="";index=-1;}
   internal int Apply(Outline layout,bool fresh,int click){
     if(layout==null||!layout.Valid||layout.Heads.Count==0){Reset();return -1;}

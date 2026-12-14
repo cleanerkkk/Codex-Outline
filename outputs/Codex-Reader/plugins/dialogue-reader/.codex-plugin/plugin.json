@@ -1,12 +1,12 @@
 {
   "name": "dialogue-reader",
-  "version": "1.1.0",
-  "description": "在 Windows Codex 聊天正文左侧的留白显示当前回答的标题。原生问答优先，可选详细阅读面板。",
+  "version": "1.2.0",
+  "description": "在 Windows Codex 原聊天左侧显示全部提问的短线和当前回答的小标题。悬停查看问题，点击定位。",
   "skills": "./skills/",
   "interface": {
     "displayName": "对话阅读",
-    "shortDescription": "在聊天原页浏览当前回答的标题",
-    "longDescription": "本机辅助浮层，原聊天保留一份正文。通过 Windows 辅助功能定位标题，在你点击后滚动。另有可选的独立阅读面板，支持公式、搜索与查看本地工具记录。",
+    "shortDescription": "在原聊天中按问题和小标题定位",
+    "longDescription": "在本机解析对话，显示左侧问答刻度和小标题。优先保持当前章节，区分表格交互和批注。可选独立阅读面板。",
     "developerName": "本地工具",
     "category": "Productivity",
     "capabilities": [

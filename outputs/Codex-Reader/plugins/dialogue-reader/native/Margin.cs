@@ -15,7 +15,7 @@ namespace SideRead {
   System.Windows.Forms.Timer clock=new System.Windows.Forms.Timer();DateTime next=DateTime.MinValue,noticeUntil=DateTime.MinValue;
   Native.R old;string note=null,metrics;volatile bool busy;IntPtr last;ToolTip tip=new ToolTip{InitialDelay=320,ReshowDelay=100,AutoPopDelay=5500};
   Font main,small,bold; float scale=1f; int header,row,pad;
-  NotifyIcon tray;ContextMenuStrip menu; ToolStripMenuItem theme,pause,avoid;readonly Annotation annotation=new Annotation();readonly Sections sections=new Sections();bool yielding; EventWaitHandle close;
+  NotifyIcon tray;ContextMenuStrip menu; ToolStripMenuItem theme,pause,avoid,useRail;readonly Annotation annotation=new Annotation();readonly Sections sections=new Sections(); readonly QuestionMap jumpMap=new QuestionMap();bool yielding,popupHidden;int lightReflows; EventWaitHandle close;
   public MarginForm(string status,EventWaitHandle stop){
    close=stop;metrics=status;
    Text="对话阅读 · 左侧目录";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
@@ -23,6 +23,8 @@ namespace SideRead {
    AccessibleName="回答标题导航";
    menu=new ContextMenuStrip();
    menu.Items.Add("扩展记录…",null,(o,e)=>OpenExtras());
+   useRail=new ToolStripMenuItem("使用自定义问答短线"){CheckOnClick=true,Checked=true};
+   useRail.CheckedChanged+=(o,e)=>{if(!useRail.Checked)ticks.Hide();Fit();};menu.Items.Add(useRail);
    avoid=new ToolStripMenuItem("批注时自动避让"){CheckOnClick=true,Checked=true};
    avoid.CheckedChanged+=(o,e)=>{annotation.Reset();yielding=false;Fit();};menu.Items.Add(avoid);
    theme=new ToolStripMenuItem("深色外观"){CheckOnClick=true};
@@ -60,6 +62,17 @@ namespace SideRead {
    menu.Items[0].Visible=view!=null&&view.Bound;
    if(note!=null&&DateTime.Now>=noticeUntil){note=null;Fit();}
    IntPtr h=Native.GetForegroundWindow();
+   if(!pause.Checked&&view!=null&&Native.TransientOf(last,h)){
+     Native.R pop;
+     if(Native.GetWindowRect(h,out pop)){
+       var rect=Rectangle.FromLTRB(pop.L,pop.T,pop.Rt,pop.B);
+       if((Visible&&Bounds.IntersectsWith(rect))||(ticks.Visible&&ticks.Bounds.IntersectsWith(rect))){
+        popupHidden=true;Hide();ticks.Hide();
+       }
+     }
+     return;
+   }
+   if(popupHidden){popupHidden=false;if(last==h)Fit();}
    if(pause.Checked||!Native.IsCodex(h)){
      if(ticks.Visible)ticks.Hide();if(Visible)Hide();if(last!=IntPtr.Zero){generation++;down=null;view=null;annotation.Reset();yielding=false;last=IntPtr.Zero;Stats("inactive");}return;
    }
@@ -75,24 +88,45 @@ namespace SideRead {
    }
    if(metrics!=null&&DateTime.Now>=reportAt){
     reportAt=DateTime.Now.AddSeconds(3);
-    try{File.WriteAllText(metrics+".cost",annotation.Cost()+" hidden="+yielding+" visible="+Visible+" scans="+fullReads+" clicks="+clickCount+" selected="+oldActive,Encoding.UTF8);}catch{}
+    try{File.WriteAllText(metrics+".cost",annotation.Cost()+" hidden="+yielding+" visible="+Visible+" railVisible="+ticks.Visible+" scans="+fullReads+" tableChange="+lightReflows+" clicks="+clickCount+" selected="+oldActive,Encoding.UTF8);}catch{}
    }
-   if(busy||navigating||down!=null||DateTime.Now<next)return;
+   if(busy||navigating||ticks.IsPressing||down!=null||DateTime.Now<next)return;
    var prior=view;var before=sample;var snap=source.Items;int epoch=generation;
+   double controlY=annotation.ActiveControlY;
    bool fast=DateTime.Now<rescan&&prior!=null&&prior.Current.Handle==h&&Object.ReferenceEquals(snap,lastData);
    bool inspect=DateTime.Now>=peek;
    if(inspect)peek=DateTime.Now.AddMilliseconds(380);
    busy=true;
    ThreadPool.QueueUserWorkItem(o=>{
     try{
-     Scan s=null;double delta=0;bool shift=false;bool pageChanged=false;
+     Scan s=null;double delta=0;bool shift=false;bool pageChanged=false,widgetChange=false;double pivot=0,growth=0;
      if(fast){
        var origin=prior.Current;
-       if(inspect&&!origin.SamePage()){fast=false;pageChanged=true;}
+       if(inspect&&!origin.SamePage()){
+        fast=false;pageChanged=true;
+        if(!IsDisposed)BeginInvoke((Action)(()=>{
+          if(epoch==generation){ticks.Hide();Hide();tip.Hide(this);view=null;sample=null;rescan=DateTime.MinValue;}
+        }));
+       }
        if(fast){
         double pc,size;
         if(origin.Scroll.Read(out pc,out size)){
-          if(Math.Abs(size-origin.Scroll.View)>.003){fast=false;}
+          if(Math.Abs(size-origin.Scroll.View)>(Double.IsNaN(controlY)?.003:.000005)){
+            var after=origin.Scroll.Reflow(pc,size);
+            growth=after.Distance()-origin.Scroll.Distance();
+            double oldOffset=origin.Scroll.Percent*origin.Scroll.Distance()/100;
+            delta=oldOffset-pc*after.Distance()/100;
+            bool eligible=!Double.IsNaN(controlY)&&Math.Abs(delta)<origin.Scroll.Box.Height*.65&&Math.Abs(growth)<origin.Scroll.Box.Height*1.25;
+            if(eligible){
+              var areas=origin.ContentControls.Where(r=>r.Top<=controlY&&r.Bottom>=controlY&&r.Height>=36*origin.Dpi).OrderByDescending(r=>r.Height).ToList();
+              if(areas.Count>0){
+                double boundary=areas[0].Bottom-1;
+                pivot=boundary-origin.Scroll.Box.Top+oldOffset;
+                s=origin.Shift(delta,boundary,growth);s.Scroll=after;
+                shift=true;widgetChange=true;
+              }else fast=false;
+            }else fast=false;
+          }
           else{
             delta=(origin.Scroll.Percent-pc)*origin.Scroll.Distance()/100.0;
             if(Math.Abs(delta)<.9){busy=false;return;}
@@ -112,7 +146,7 @@ namespace SideRead {
      if(fresh){s=Scan.Capture(h);fullReads++;if(s.Result=="ok")source.Header(s.Labels);}
      var snapshot=source.Items;
      int previous=prior!=null&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)?prior.Active:-1;
-     bool exact=source.Matched;
+     bool exact=source.Matched&&!pageChanged;
      Outline layout;
      bool sameLock=prior!=null&&pendingId>=0&&pendingArticle==prior.Active&&pendingId<prior.Heads.Count&&prior.Heads[pendingId].Key==pendingName;
      bool drift=!Double.IsNaN(landing)&&Math.Abs(s.Scroll.Percent-landing)*s.Scroll.Distance()/100.0>16*s.Dpi;
@@ -121,7 +155,7 @@ namespace SideRead {
        if(!Double.IsNaN(y)&&s.Scroll.Node!=null&&Math.Abs(y-(s.Scroll.Box.Top+38*s.Dpi))<12*s.Dpi)drift=false;
      }
      bool keep=sameLock&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)&&(!drift||DateTime.Now<guardUntil);
-     if(shift&&keep){
+     if(shift&&(keep||widgetChange)){
        layout=prior; // User chose this destination. No need to identify it again.
      }else{
        layout=Outline.Create(s,snapshot,previous,exact);
@@ -129,13 +163,24 @@ namespace SideRead {
      if(IsDisposed)return;
      BeginInvoke((Action)(()=>{
       busy=false;
-      if(generation!=epoch||down!=null||navigating)return;
+      if(generation!=epoch||down!=null||ticks.IsPressing||navigating)return;
       next=DateTime.Now;lastData=snapshot;
       if(s.Result=="COMException"||s.Result=="ElementNotAvailableException"){rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(240);return;}
+      if(pageChanged){
+         rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(65);
+         view=null;sample=null;sections.Reset();Unlock();ticks.Hide();Hide();return;
+      }
       if(fresh)rescan=DateTime.MaxValue;
       // A window with recycled, off-screen nodes may have no cached text here.
-      if(shift&&!keep&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
+      if(shift&&!keep&&!widgetChange&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
         rescan=DateTime.MinValue;return;
+      }
+      if(shift&&widgetChange){
+        // The same active answer, title tree and selected row stay mounted.
+        // Just rebase offsets below the resized block. No table text is read.
+        layout.Current=s;sections.Reflow(pivot,growth,s.Scroll.Distance());
+        if(pendingId>=0)landing=s.Scroll.Percent;
+        jumpMap.Reflow(pivot,growth,s);sample=s.Sample();lightReflows++;return;
       }
       if(shift&&keep){layout.Current=s;}
       sample=s.Sample();
@@ -152,6 +197,7 @@ namespace SideRead {
       }else if(pageChanged||drift||changed)Unlock();
       if(pageChanged)sections.Reset();
       sections.Apply(layout,fresh,keep?pendingId:-1);
+      if(fresh)jumpMap.Observe(layout);
       view=layout;if(questions&&!view.OfferList)questions=false;
       int active=Rows.FindIndex(x=>x.Selected);
       bool isHover=Visible&&Bounds.Contains(Cursor.Position);
@@ -161,7 +207,7 @@ namespace SideRead {
           if(changed||active<first||active>=first+MaxRows)first=Math.Max(0,active-Math.Max(1,MaxRows/3));
         }
       }
-      if(metrics!=null)Stats(s.Metrics()+string.Format(" bound={0} list={1} toc={2} mapped={3} active={4} selected={5} fresh={6} scans={7} identified={8} primary={9} headers={10} supplement={11} clicks={12} click={13}",layout.Bound,layout.List.Count,layout.Heads.Count,layout.Heads.Count(t=>t.Hit!=null),layout.Active,active,fresh,fullReads,exact,source.Primary,s.Labels.Count,layout.OfferList,clickCount,lastClick));
+      if(metrics!=null)Stats(s.Metrics()+" customMarks="+layout.Questions.Count+" available="+layout.Questions.Count(t=>t.Hit!=null)+" rail="+layout.Rail.Bounds.ToString()+" covers="+layout.Rail.CoversHost+" capacity="+layout.Rail.Capacity+string.Format(" bound={0} list={1} toc={2} mapped={3} active={4} selected={5} fresh={6} scans={7} identified={8} primary={9} headers={10} supplement={11} clicks={12} click={13}",layout.Bound,layout.List.Count,layout.Heads.Count,layout.Heads.Count(t=>t.Hit!=null),layout.Active,active,fresh,fullReads,exact,source.Primary,s.Labels.Count,layout.OfferList,clickCount,lastClick));
       Fit();
      }));
     }catch(Exception ex){Stats("state="+ex.GetType().Name);busy=false;next=DateTime.Now.AddMilliseconds(260);rescan=DateTime.MinValue;}
@@ -176,12 +222,12 @@ namespace SideRead {
       sections.Select(target.Index);oldActive=target.Index;guardUntil=DateTime.Now.AddMilliseconds(210);Invalidate();Update();
     }else Unlock();
     ThreadPool.QueueUserWorkItem(o=>{
-     MoveResult result=PageScroll.Jump(current,target);
+     MoveResult result=target.Question?jumpMap.Jump(current,target,()=>epoch==generation&&Native.GetForegroundWindow()==current.Current.Handle&&Object.ReferenceEquals(current.Data,source.Items)):PageScroll.Jump(current,target);
      if(IsDisposed)return;
      BeginInvoke((Action)(()=>{
        navigating=false;
        if(generation!=epoch)return;
-       if(!result.Issued&&!result.Moved){Unlock();Alert("未能定位 · 右键可复制文字");rescan=DateTime.MinValue;}
+       if(!result.Issued&&!result.Moved){Unlock();Alert(target.Question?"问题未加载 · 右键可复制":"未能定位 · 右键可复制文字");rescan=DateTime.MinValue;}
        else if(target.Message){questions=false;first=0;rescan=DateTime.MinValue;}
        if(result.Moved)landing=current.Current.Scroll.Percent;
        guardUntil=DateTime.Now.AddMilliseconds(180);next=DateTime.Now;
@@ -207,8 +253,8 @@ namespace SideRead {
   void Fit(){
    if(view==null||!view.Valid)return;
    if(yielding||Native.GetForegroundWindow()!=view.Current.Handle||pause.Checked){ticks.Hide();Hide();return;}
-   ticks.Render(view,dark,!view.OfferList);int count=Rows.Count;
-   if(count==0&&note==null){if(Visible)Hide();return;}
+   ticks.Render(view,dark,!view.OfferList||!useRail.Checked);int count=Rows.Count;
+   if(!view.HasTitleSpace||(count==0&&note==null)){if(Visible)Hide();return;}
    first=Math.Min(Math.Max(0,count-MaxRows),Math.Max(0,first));
    var h=header+(compact?0:Math.Min(MaxRows,count)*row+((note!=null||count==0)?D(32):D(7)));
    var bounds=new Rectangle(view.X,view.Y,view.Width,h);

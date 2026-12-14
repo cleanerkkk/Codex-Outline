@@ -3,11 +3,23 @@ const {Tail,findFile}=require('./transcript.cjs');
 const {lexer}=require('../assets/lib/marked.js');
 const id=process.env.CODEX_THREAD_ID||process.env.CODEX_SESSION_ID;
 const text=s=>String(s||'').replace(/!\[.*?\]\(.*?\)/g,'').replace(/\[(.*?)\]\([^\n]+?\)/g,'$1').replace(/[\x60*~]/g,'').replace(/^\s*(?:#+|[-•>])\s*/gm,'').replace(/\s+/g,' ').trim();
+// Used only to bring a virtualized question back into the host's loaded range.
+// The final landing point is measured from the question's own text.
+function estimateRows(text,role) {
+ let rows=role==='user'?3:4;
+ for(const line of text.split('\n')){
+   if(!line.trim()){rows+=0.35;continue}
+   const width=line.replace(/[^\x00-\xff]/g,'xx').length;
+   rows+=Math.max(1,Math.ceil(width/(role==='user'?57:92)));
+   if(/^#{1,6}\s/.test(line))rows+=1.15;
+ }
+ return Math.round(rows*10)/10;
+}
 function index(data){
   const items=[];
   for(const turn of data.turns){
     for(const it of turn.items){
-      const row={id:it.id,role:it.role,label:it.role==='user'?it.text:text(it.text).slice(0,95),heads:[],cues:[]};
+      const row={id:it.id,role:it.role,label:it.role==='user'?it.text:text(it.text).slice(0,95),heads:[],cues:[],units:estimateRows(it.text,it.role)};
       if(it.role==='assistant'){
         let idx=-1;const keys=new Set();
         const cue=t=>{

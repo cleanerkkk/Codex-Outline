@@ -1,4 +1,4 @@
 interface:
   display_name: "对话阅读"
-  short_description: "在 Codex 正文左侧的空白处显示小标题，点击可定位到对应章节"
+  short_description: "在 Codex 左侧用短线预览并定位每个问题，点击小标题跳转章节"
   default_prompt: "请用 $read-chat 打开这段对话的阅读目录。"

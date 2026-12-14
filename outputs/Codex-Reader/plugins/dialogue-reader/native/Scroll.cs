@@ -33,6 +33,7 @@ namespace SideRead {
      return result;
    }
    public PageScroll WithPercent(double value){var copy=(PageScroll)MemberwiseClone();copy.Percent=value;return copy;}
+   public PageScroll Reflow(double percent,double size){var p=WithPercent(percent);p.View=size;return p;}
    public double Distance(){return Node!=null&&View>0&&View<100?Box.Height*(100.0/View-1.0):0;}
    public bool Read(out double y,out double size){
     y=Percent;size=View;

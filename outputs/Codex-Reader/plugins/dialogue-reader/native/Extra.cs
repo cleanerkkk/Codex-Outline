@@ -59,7 +59,7 @@ namespace SideRead {
       }
       reveal.Visible=response.masked;reveal.Text=raw?"重新遮住":"仅本条显示原文";
       info.Text=response.clipped?"原记录已截断，以下是保存下来的全部文字。":raw?"正在显示原文，请留意凭据。":mode.SelectedIndex==0?"自动遮挡可能遗漏敏感字段，复制前请检查。":"仅本机读取 · 当前对话";
-      output.Text=(response.body??"").Replace("\r\n","\n").Replace('\r','\n').Replace("\n","\r\n");output.SelectionStart=0;output.ScrollToCaret();Place();
+      output.Text=(response.body??"").Replace("\n","\n").Replace('\r','\n').Replace("\n","\n");output.SelectionStart=0;output.ScrollToCaret();Place();
     }));
   }
  }
