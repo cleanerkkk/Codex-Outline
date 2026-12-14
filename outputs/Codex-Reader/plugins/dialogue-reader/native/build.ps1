@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $clr = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
 $out = Join-Path $PSScriptRoot '..\skills\read-chat\scripts\CodexMargin.exe'
-$files = @('SideCore.cs','Outline.cs','Scroll.cs','Ticks.cs','Margin.cs','Extra.cs','Annotation.cs','Section.cs','RailLayout.cs','QuestionMap.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$files = @('SideCore.cs','Outline.cs','Scroll.cs','Ticks.cs','Margin.cs','Extra.cs','Annotation.cs','Section.cs','RailLayout.cs','QuestionMap.cs','ScrollIndex.cs','Placement.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $refs = @('WPF\UIAutomationClient.dll','WPF\UIAutomationTypes.dll','WPF\WindowsBase.dll','System.Web.Extensions.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Core.dll') | ForEach-Object { '/r:'+(Join-Path $clr $_) }
 & "$clr\csc.exe" /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ $refs "/win32icon:$PSScriptRoot\reader.ico" "/out:$out" $files
 if ($LASTEXITCODE) {throw "Build failed. Close the margin app from its tray icon and retry."}

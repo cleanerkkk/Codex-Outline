@@ -184,11 +184,13 @@ internal class Scan {
    return true;
   }catch{return false;}
  }
+ public double DisplayShift;
  public bool IsControl(double x,double y){
-    return ContentControls.Any(b=>!b.IsEmpty&&b.Contains(x,y));
+    for(int i=0;i<ContentControls.Count;i++){var b=ContentControls[i];if(!b.IsEmpty&&b.Contains(x,y-DisplayShift))return true;}
+    return false;
  }
  public Scan Shift(double delta,double pivot=Double.PositiveInfinity,double growth=0){
-    Scan c=(Scan)MemberwiseClone();c.Elements=new List<Entry>(Elements.Count);
+    Scan c=(Scan)MemberwiseClone();c.DisplayShift=0;c.Elements=new List<Entry>(Elements.Count);
     c.ContentControls=new List<Rect>(ContentControls.Count);
     foreach(var entry in ContentControls){
       var q=entry;

@@ -58,6 +58,7 @@ namespace SideRead {
    int D(double n){return (int)Math.Round(n*data.Zoom);}
    public void Render(Outline current,bool night,bool hide){
      bool same=data!=null&&current!=null&&Object.ReferenceEquals(data.Data,current.Data);
+     bool newTheme=dark!=night;
      data=current;dark=night;
      if(current==null||!current.OfferList||hide||!current.Valid){Hide();popup.Hide();return;}
      var list=current.Questions;
@@ -68,15 +69,15 @@ namespace SideRead {
      if(Bounds!=rail.Bounds)Bounds=rail.Bounds;
      int currentIndex=current.CurrentQuestion;
      if(newList||!Visible||(selected!=currentIndex&&!Bounds.Contains(Cursor.Position)))first=rail.Follow(first,currentIndex);
-     first=rail.Limit(first);selected=currentIndex;
-     if(!Visible)Show();Invalidate();
+     first=rail.Limit(first);bool paint=newList||newTheme||!Visible||currentIndex!=selected;selected=currentIndex;
+     if(!Visible)Show();if(paint)Invalidate();
    }
    void Hover(int n){
      if(n==over)return;
      over=n;
      if(n>=0&&n<qs.Count){
-       int y=data.Rail.Header+(n-first)*data.Rail.Pitch+data.Rail.Pitch/2;
-       if(n<first||n>=first+data.Rail.Capacity)y=data.Rail.Header/2;
+       int y=data.Rail.RowY(n-first);
+       if(n<first||n>=first+data.Rail.Capacity)y=data.Rail.Offset+data.Rail.Header/2;
        popup.Preview(qs[n],PointToScreen(new Point(Width+D(3),y)),data,dark,n+1,qs.Count);
      }else popup.Hide();
      Invalidate();
@@ -113,19 +114,27 @@ namespace SideRead {
     var rail=data.Rail;
     Color dim=dark?Color.FromArgb(144,151,152):Color.FromArgb(174,182,181),strong=dark?Color.White:Color.FromArgb(45,50,51),green=dark?Color.FromArgb(126,217,188):Color.FromArgb(14,114,89);
     using(Font head=new Font("Microsoft YaHei UI",D(11.5),FontStyle.Regular,GraphicsUnit.Pixel)){
-     TextRenderer.DrawText(g,"问答",head,new Rectangle(0,0,Width,rail.Header),dark?Color.LightGray:Color.DimGray,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+     TextRenderer.DrawText(g,"问答",head,new Rectangle(0,rail.Offset,Width,rail.Header),dark?Color.LightGray:Color.DimGray,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
     }
     using(var normal=new SolidBrush(dim))using(var hot=new SolidBrush(green))using(var bold=new SolidBrush(strong)){
      for(int i=0;i<rail.Capacity&&i+first<qs.Count;i++){
        int n=first+i,dist=Math.Abs(n-selected);
-       int y=rail.Header+i*rail.Pitch+rail.Pitch/2;
+       int y=rail.RowY(i);
        int w=n==over?29:n==selected?25:dist==1?18:dist==2?13:9;
-       g.FillRectangle(n==over?hot:n==selected?bold:normal,D(9),y-D(1),Math.Min(D(w),Width-D(12)),Math.Max(2,D(1.6)));
+       int length=Math.Min(D(w),Width-D(10));
+       g.FillRectangle(n==over?hot:n==selected?bold:normal,(Width-length)/2,y-D(1),length,Math.Max(2,D(1.6)));
      }
      if(qs.Count>rail.Capacity){
        int span=rail.Capacity*rail.Pitch;
        int h=Math.Max(D(7),span*rail.Capacity/qs.Count);
-       g.FillRectangle(normal,Width-D(3),rail.Header+(span-h)*first/(qs.Count-rail.Capacity),Math.Max(1,D(1.3)),h);
+       g.FillRectangle(normal,Width-D(3),rail.Offset+rail.Header+(span-h)*first/(qs.Count-rail.Capacity),Math.Max(1,D(1.3)),h);
+       if(rail.Footer>=D(15)){
+        string range=(first+1)+"–"+(first+rail.Capacity);
+        using(var info=new Font("Segoe UI",D(range.Length>=7?9:10),FontStyle.Regular,GraphicsUnit.Pixel)){
+         TextRenderer.DrawText(g,range,info,new Rectangle(0,rail.Offset+rail.Header+span,Width,rail.Footer),dark?Color.Silver:Color.DimGray,
+           TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+        }
+       }
      }
     }
    }

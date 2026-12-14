@@ -30,12 +30,13 @@ namespace SideRead {
    theme=new ToolStripMenuItem("深色外观"){CheckOnClick=true};
    theme.CheckedChanged+=(o,e)=>{dark=theme.Checked;Invalidate();};menu.Items.Add(theme);
    pause=new ToolStripMenuItem("暂停显示"){CheckOnClick=true};menu.Items.Add(pause);
+   menu.Items.Add("恢复目录默认位置",null,(o,e)=>ResetPosition());
    menu.Items.Add("刷新目录",null,(o,e)=>{next=rescan=DateTime.MinValue;});
    menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出左侧目录",null,(o,e)=>Close());
    tray=new NotifyIcon{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application,Text="对话阅读 · 左侧目录（右键退出）",ContextMenuStrip=menu,Visible=true};
    tray.DoubleClick+=(o,e)=>{pause.Checked=!pause.Checked;};
    MouseLeave+=(o,e)=>{hover=-1;tipIndex=-1;tip.SetToolTip(this,null);Invalidate();};
-   ticks.UserJump=Jump;source.Start();SetScale(1);clock.Interval=65;clock.Tick+=(o,e)=>Tick();clock.Start();
+   ticks.UserJump=Jump;source.Start();SetScale(1);clock.Interval=30;clock.Tick+=(o,e)=>Tick();clock.Start();
    var ready=Handle;
   }
   protected override bool ShowWithoutActivation{get{return true;}}
@@ -52,6 +53,14 @@ namespace SideRead {
     if(string.IsNullOrEmpty(metrics))return;
     try{File.WriteAllText(metrics,DateTime.Now.ToString("s")+" "+text,Encoding.UTF8);}catch{}
   }
+  readonly Placement position=new Placement();
+  Rectangle dragArea;
+  bool releasing;
+  ScrollIndex index;
+  int cachedSteps,headingPaints,quickResumes,dragCount;bool suspended;
+  DateTime retiredAt=DateTime.MinValue,capturedAt=DateTime.MinValue;
+  bool restored=false;Scan pendingSnapshot;DateTime pendingSnapshotAt;
+  DateTime movingUntil=DateTime.MinValue;
   int generation,clickCount;Target down;Point downPoint;int pendingId=-1,pendingArticle=-1;
   DateTime reportAt=DateTime.MinValue,guardUntil=DateTime.MinValue,peek=DateTime.MinValue;double landing=double.NaN;
   string pendingName="";bool downHeader;int fullReads;DateTime lastWheel=DateTime.MinValue;
@@ -59,6 +68,10 @@ namespace SideRead {
   void Tick(){
    if(close.WaitOne(0)){Close();return;}
    if(menu.Visible)return;
+   if(position.Armed){
+    if(!Capture||Native.GetForegroundWindow()!=last||!Visible)CancelDrag();
+    else return;
+   }
    menu.Items[0].Visible=view!=null&&view.Bound;
    if(note!=null&&DateTime.Now>=noticeUntil){note=null;Fit();}
    IntPtr h=Native.GetForegroundWindow();
@@ -74,11 +87,17 @@ namespace SideRead {
    }
    if(popupHidden){popupHidden=false;if(last==h)Fit();}
    if(pause.Checked||!Native.IsCodex(h)){
-     if(ticks.Visible)ticks.Hide();if(Visible)Hide();if(last!=IntPtr.Zero){generation++;down=null;view=null;annotation.Reset();yielding=false;last=IntPtr.Zero;Stats("inactive");}return;
+     if(ticks.Visible)ticks.Hide();if(Visible)Hide();
+    if(!suspended){
+      generation++;suspended=true;retiredAt=DateTime.Now;down=null;annotation.Reset();yielding=false;peek=DateTime.MinValue;Stats("inactive");
+    }
+    if(view!=null&&DateTime.Now>retiredAt.AddMinutes(2)){view=null;last=IntPtr.Zero;sample=null;index=null;}
+    return;
    }
    Native.R now;if(!Native.GetWindowRect(h,out now))return;
+   if(suspended){suspended=false;restored=true;peek=next=DateTime.MinValue;}
    if(h!=last||now.L!=old.L||now.T!=old.T||now.Width!=old.Width||now.Height!=old.Height){
-     if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;
+     if(ticks.Visible)ticks.Hide();if(Visible)Hide();next=rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;restored=false;view=null;index=null;
    }
    bool letThrough=avoid.Checked&&view!=null&&view.Valid&&(view.Heads.Count>0||view.OfferList)&&view.Current.Handle==h&&annotation.HideFor(view.Current,Visible?Bounds:Rectangle.Empty,ticks.Visible?ticks.Bounds:Rectangle.Empty,down!=null||navigating);
    if(letThrough!=yielding){
@@ -88,14 +107,18 @@ namespace SideRead {
    }
    if(metrics!=null&&DateTime.Now>=reportAt){
     reportAt=DateTime.Now.AddSeconds(3);
-    try{File.WriteAllText(metrics+".cost",annotation.Cost()+" hidden="+yielding+" visible="+Visible+" railVisible="+ticks.Visible+" scans="+fullReads+" tableChange="+lightReflows+" clicks="+clickCount+" selected="+oldActive,Encoding.UTF8);}catch{}
+    try{File.WriteAllText(metrics+".cost",annotation.Cost()+" hidden="+yielding+" visible="+Visible+" railVisible="+ticks.Visible+" scans="+fullReads+" tableChange="+lightReflows+" clicks="+clickCount+" selected="+oldActive+" cachedSteps="+cachedSteps+" headingPaints="+headingPaints+" quickResumes="+quickResumes+" drags="+dragCount,Encoding.UTF8);}catch{}
    }
    if(busy||navigating||ticks.IsPressing||down!=null||DateTime.Now<next)return;
+   if(DateTime.Now>=movingUntil)next=DateTime.Now.AddMilliseconds(78);
    var prior=view;var before=sample;var snap=source.Items;int epoch=generation;
+   var reuse=pendingSnapshot!=null&&pendingSnapshot.Handle==h&&pendingSnapshot.Frame.Width==now.Width&&pendingSnapshot.Frame.L==now.L&&pendingSnapshot.Frame.T==now.T&&pendingSnapshot.Frame.Height==now.Height&&(DateTime.Now-pendingSnapshotAt).TotalMilliseconds<600?pendingSnapshot:null;
+   pendingSnapshot=null;
+   ScrollIndex localIndex=index;int selectedBefore=oldActive;bool locked=pendingId>=0;
    double controlY=annotation.ActiveControlY;
    bool fast=DateTime.Now<rescan&&prior!=null&&prior.Current.Handle==h&&Object.ReferenceEquals(snap,lastData);
-   bool inspect=DateTime.Now>=peek;
-   if(inspect)peek=DateTime.Now.AddMilliseconds(380);
+   bool returning=restored;bool inspect=returning||DateTime.Now>=peek;
+   if(inspect)peek=DateTime.Now.AddMilliseconds(540);
    busy=true;
    ThreadPool.QueueUserWorkItem(o=>{
     try{
@@ -105,20 +128,20 @@ namespace SideRead {
        if(inspect&&!origin.SamePage()){
         fast=false;pageChanged=true;
         if(!IsDisposed)BeginInvoke((Action)(()=>{
-          if(epoch==generation){ticks.Hide();Hide();tip.Hide(this);view=null;sample=null;rescan=DateTime.MinValue;}
+          if(epoch==generation&&!position.Armed){ticks.Hide();Hide();tip.Hide(this);view=null;sample=null;rescan=DateTime.MinValue;}
         }));
        }
        if(fast){
         double pc,size;
-        if(origin.Scroll.Read(out pc,out size)){
+        if(origin.Scroll.Read(out pc,out size,inspect||!Double.IsNaN(controlY))){
           if(Math.Abs(size-origin.Scroll.View)>(Double.IsNaN(controlY)?.003:.000005)){
             var after=origin.Scroll.Reflow(pc,size);
             growth=after.Distance()-origin.Scroll.Distance();
             double oldOffset=origin.Scroll.Percent*origin.Scroll.Distance()/100;
             delta=oldOffset-pc*after.Distance()/100;
-            bool eligible=!Double.IsNaN(controlY)&&Math.Abs(delta)<origin.Scroll.Box.Height*.65&&Math.Abs(growth)<origin.Scroll.Box.Height*1.25;
+            bool eligible=!Double.IsNaN(controlY)&&Math.Abs(delta-origin.DisplayShift)<origin.Scroll.Box.Height*.65&&Math.Abs(growth)<origin.Scroll.Box.Height*1.25;
             if(eligible){
-              var areas=origin.ContentControls.Where(r=>r.Top<=controlY&&r.Bottom>=controlY&&r.Height>=36*origin.Dpi).OrderByDescending(r=>r.Height).ToList();
+              var areas=origin.ContentControls.Where(r=>r.Top<=controlY-origin.DisplayShift&&r.Bottom>=controlY-origin.DisplayShift&&r.Height>=36*origin.Dpi).OrderByDescending(r=>r.Height).ToList();
               if(areas.Count>0){
                 double boundary=areas[0].Bottom-1;
                 pivot=boundary-origin.Scroll.Box.Top+oldOffset;
@@ -129,21 +152,43 @@ namespace SideRead {
           }
           else{
             delta=(origin.Scroll.Percent-pc)*origin.Scroll.Distance()/100.0;
-            if(Math.Abs(delta)<.9){busy=false;return;}
+            if(Math.Abs(delta-origin.DisplayShift)<.9){
+              if(!returning){busy=false;return;}
+              BeginInvoke((Action)(()=>{busy=false;if(generation==epoch&&view==prior&&Native.GetForegroundWindow()==h&&!position.Armed){restored=false;quickResumes++;Fit();}}));
+              return;
+            }
+            int at;
+            if(localIndex!=null&&localIndex.TryFind(delta,selectedBefore,out at)){
+              double scrollPc=pc;
+              BeginInvoke((Action)(()=>FastStep(prior,epoch,delta,scrollPc,at,locked)));
+              return;
+            }
             s=origin.Shift(delta);shift=true;
           }
         }else if(before!=null){
           var yy=PageScroll.TopOf(before);
           if(!Double.IsNaN(yy)){
             delta=yy-before.Box.Top;
-            if(Math.Abs(delta)<1){busy=false;return;}
+            if(Math.Abs(delta)<1&&!returning){busy=false;return;}
             s=origin.Shift(delta);shift=true;
           }
         }
        }
      }
      bool fresh=s==null;
-     if(fresh){s=Scan.Capture(h);fullReads++;if(s.Result=="ok")source.Header(s.Labels);}
+     if(fresh){
+       // Avoid running an expensive accessibility walk for every chunk of a
+       // streaming answer. A newly bound transcript can use the recent geometry.
+       var age=(DateTime.Now-capturedAt).TotalMilliseconds;
+       if(reuse!=null&&reuse.SamePage())s=reuse;
+       else if(!pageChanged&&prior!=null&&prior.Current.Handle==h&&DateTime.Now<rescan&&age<690&&!returning){
+         if(!Object.ReferenceEquals(snap,lastData)&&prior.Current.SamePage()&&Math.Abs(prior.Current.DisplayShift)<1){
+           s=prior.Current;
+         }else{busy=false;return;}
+       }else{
+         s=Scan.Capture(h);capturedAt=DateTime.Now;fullReads++;if(s.Result=="ok")source.Header(s.Labels);
+       }
+     }
      var snapshot=source.Items;
      int previous=prior!=null&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)?prior.Active:-1;
      bool exact=source.Matched&&!pageChanged;
@@ -163,14 +208,19 @@ namespace SideRead {
      if(IsDisposed)return;
      BeginInvoke((Action)(()=>{
       busy=false;
-      if(generation!=epoch||down!=null||ticks.IsPressing||navigating)return;
-      next=DateTime.Now;lastData=snapshot;
+      if(generation!=epoch||position.Armed||down!=null||ticks.IsPressing||navigating)return;
+      next=DateTime.Now;lastData=snapshot;restored=false;
       if(s.Result=="COMException"||s.Result=="ElementNotAvailableException"){rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(240);return;}
       if(pageChanged){
-         rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(65);
-         view=null;sample=null;sections.Reset();Unlock();ticks.Hide();Hide();return;
+         // Reuse the geometry just captured for the new chat. Wait for its own
+         // index before exposing any question text from the preceding chat.
+         rescan=DateTime.MaxValue;next=DateTime.Now.AddMilliseconds(95);
+         view=null;sample=null;sections.Reset();Unlock();ticks.Hide();Hide();
+         if(s.Result=="ok"){pendingSnapshot=s;pendingSnapshotAt=DateTime.Now;}
+         return;
       }
       if(fresh)rescan=DateTime.MaxValue;
+      index=null;if(shift)movingUntil=DateTime.Now.AddMilliseconds(900);
       // A window with recycled, off-screen nodes may have no cached text here.
       if(shift&&!keep&&!widgetChange&&(!layout.Bound||!layout.Valid||!s.Elements.Any(x=>x.Visible&&x.Box.Left>s.BodyX-20*s.Dpi&&x.Box.Left<s.BodyEnd&&x.Key.Length>4))){
         rescan=DateTime.MinValue;return;
@@ -180,7 +230,7 @@ namespace SideRead {
         // Just rebase offsets below the resized block. No table text is read.
         layout.Current=s;sections.Reflow(pivot,growth,s.Scroll.Distance());
         if(pendingId>=0)landing=s.Scroll.Percent;
-        jumpMap.Reflow(pivot,growth,s);sample=s.Sample();lightReflows++;return;
+        jumpMap.Reflow(pivot,growth,s);sample=s.Sample();index=ScrollIndex.Build(layout);lightReflows++;return;
       }
       if(shift&&keep){layout.Current=s;}
       sample=s.Sample();
@@ -198,7 +248,7 @@ namespace SideRead {
       if(pageChanged)sections.Reset();
       sections.Apply(layout,fresh,keep?pendingId:-1);
       if(fresh)jumpMap.Observe(layout);
-      view=layout;if(questions&&!view.OfferList)questions=false;
+      view=layout;index=ScrollIndex.Build(layout);if(questions&&!view.OfferList)questions=false;
       int active=Rows.FindIndex(x=>x.Selected);
       bool isHover=Visible&&Bounds.Contains(Cursor.Position);
       if(changed||active!=oldActive){
@@ -213,8 +263,34 @@ namespace SideRead {
     }catch(Exception ex){Stats("state="+ex.GetType().Name);busy=false;next=DateTime.Now.AddMilliseconds(260);rescan=DateTime.MinValue;}
    });
   }
+  void FastStep(Outline prior,int epoch,double delta,double pc,int selected,bool locked){
+    busy=false;
+    if(IsDisposed||position.Armed||navigating||down!=null||ticks.IsPressing||generation!=epoch||view!=prior||view==null||last!=prior.Current.Handle)return;
+    next=DateTime.MinValue;movingUntil=DateTime.Now.AddMilliseconds(900);
+    prior.Current.DisplayShift=delta;cachedSteps++;
+    if(restored){restored=false;quickResumes++;Fit();}
+    if(locked&&pendingId>=0){
+     if(double.IsNaN(landing)||DateTime.Now<guardUntil){landing=pc;return;}
+     if(Math.Abs(pc-landing)*prior.Current.Scroll.Distance()/100<16*scale)return;
+     Unlock();
+    }
+    if(selected==oldActive||selected<0||selected>=prior.Heads.Count)return;
+    int prev=oldActive;
+    if(prev>=0&&prev<prior.Heads.Count)prior.Heads[prev].Selected=false;
+    else foreach(var r in prior.Heads)r.Selected=false;
+    prior.Heads[selected].Selected=true;sections.Select(selected);oldActive=selected;
+    if(!Visible||compact)return;
+    headingPaints++;
+    if(!Bounds.Contains(Cursor.Position)&&DateTime.Now>lastWheel.AddMilliseconds(900)&&(selected<first||selected>=first+MaxRows)){
+      first=Math.Min(Math.Max(0,prior.Heads.Count-MaxRows),Math.Max(0,selected-MaxRows/3));
+      Invalidate();
+    }else{
+      if(prev>=first&&prev<first+MaxRows)Invalidate(new Rectangle(0,header+(prev-first)*row,Width,row));
+      if(selected>=first&&selected<first+MaxRows)Invalidate(new Rectangle(0,header+(selected-first)*row,Width,row));
+    }
+  }
   void Jump(Target target){
-    if(navigating||view==null||!view.Valid||Native.GetForegroundWindow()!=view.Current.Handle)return;
+    if(position.Armed||navigating||view==null||!view.Valid||Native.GetForegroundWindow()!=view.Current.Handle)return;
     var current=view;int epoch=++generation;clickCount++;navigating=true;lastClick="requested";note=null;
     if(!target.Message){
       pendingId=target.Index;pendingArticle=view.Active;pendingName=target.Key;landing=double.NaN;
@@ -250,14 +326,48 @@ namespace SideRead {
   void Alert(string s){note=s;noticeUntil=DateTime.Now.AddSeconds(4);Fit();}
   List<Target> Rows{get{return view==null?new List<Target>():questions?view.List:view.Heads;}}
   int MaxRows{get{return view==null?0:Math.Max(1,(view.Height-header-pad)/row);}}
+  Rectangle AllowedArea(){
+   if(view==null)return Rectangle.Empty;
+   var current=view.Current;
+   var screen=Screen.FromHandle(current.Handle).WorkingArea;
+   return Placement.Area(view,screen);
+  }
+  void ResetPosition(){
+   if(position.Armed)CancelDrag();
+   if(!position.Reset()){note="本次已复位，无法保存";noticeUntil=DateTime.Now.AddSeconds(3);}
+   next=DateTime.MinValue;rescan=DateTime.MinValue;Fit();
+  }
+  void CancelDrag(){
+   if(!position.Armed)return;
+   position.Cancel();down=null;downHeader=false;
+   if(Capture)Capture=false;
+   tip.Active=true;Cursor=Cursors.Default;
+   if(Visible&&Native.GetForegroundWindow()==last)Fit();
+  }
+  protected override void OnMouseCaptureChanged(EventArgs e){
+   base.OnMouseCaptureChanged(e);
+   if(!releasing&&!Capture&&position!=null&&position.Armed){
+    if(Control.MouseButtons.HasFlag(MouseButtons.Left))CancelDrag();
+    else if(IsHandleCreated&&!IsDisposed)BeginInvoke((Action)(()=>{if(position.Armed&&!Capture)CancelDrag();}));
+   }
+  }
+  bool IsExtras(int x){return view!=null&&view.Bound&&Width>D(179)&&x>Width-D(83)&&x<=Width-D(36);}
+  bool IsGrip(int x,int y){return y>=0&&y<header&&x>=0&&x<Width-D(36)&&!IsExtras(x);}
   void Fit(){
-   if(view==null||!view.Valid)return;
-   if(yielding||Native.GetForegroundWindow()!=view.Current.Handle||pause.Checked){ticks.Hide();Hide();return;}
+   if(position.Armed||view==null||!view.Valid)return;
+   if(suspended||yielding||Native.GetForegroundWindow()!=view.Current.Handle||pause.Checked){ticks.Hide();Hide();return;}
    ticks.Render(view,dark,!view.OfferList||!useRail.Checked);int count=Rows.Count;
    if(!view.HasTitleSpace||(count==0&&note==null)){if(Visible)Hide();return;}
    first=Math.Min(Math.Max(0,count-MaxRows),Math.Max(0,first));
    var h=header+(compact?0:Math.Min(MaxRows,count)*row+((note!=null||count==0)?D(32):D(7)));
-   var bounds=new Rectangle(view.X,view.Y,view.Width,h);
+   var area=AllowedArea();
+   if(area.Width<view.Width||area.Height<header){Hide();return;}
+   if(h>area.Height){
+     int can=Math.Max(0,(area.Height-header-D(7))/row);
+     h=Math.Min(area.Height,header+can*row+D(7));
+   }
+   var size=new Size(view.Width,h);
+   var bounds=new Rectangle(position.Resolve(area,size,scale,new Point(view.X,view.Y)),size);
    if(bounds!=Bounds)Bounds=bounds;
    if(!Visible)Show();Invalidate();
   }
@@ -267,28 +377,57 @@ namespace SideRead {
     if(!view.OfferList){compact=!compact;Fit();return;}
     questions=!questions;compact=false;first=Math.Max(0,Rows.FindIndex(n=>n.Selected)-MaxRows/2);Fit();
   }
-  protected override void OnMouseWheel(MouseEventArgs e){lastWheel=DateTime.Now;down=null;first-=Math.Sign(e.Delta)*2;Fit();}
+  protected override void OnMouseWheel(MouseEventArgs e){if(position.Armed)return;lastWheel=DateTime.Now;down=null;first-=Math.Sign(e.Delta)*2;Fit();}
   protected override void OnMouseMove(MouseEventArgs e){
     if(view==null)return;
-    Cursor=Cursors.Hand;int i=e.Y<header?-1:(e.Y-header)/row+first;
+    if(position.Armed){
+      if((e.Button&MouseButtons.Left)==0)return;
+      Point at=position.Move(PointToScreen(e.Location),dragArea,Size,scale);
+      if(position.Moving&&Location!=at)Location=at;
+      return;
+    }
+    var grip=IsGrip(e.X,e.Y);
+    Cursor=grip?Cursors.SizeAll:Cursors.Hand;int i=e.Y<header?(grip?-3:IsExtras(e.X)?-4:-5):(e.Y-header)/row+first;
     if(hover!=i){hover=i;Invalidate();}
     if(i==tipIndex)return;tipIndex=i;
     if(i>=0&&i<Rows.Count)tip.SetToolTip(this,Rows[i].Name+(Rows[i].Hit==null?"\n此段未在当前页面中加载。右键可复制文字。":""));
-    else tip.SetToolTip(this,"点击收起。右键打开扩展和选项。");
+    else tip.SetToolTip(this,grip?"按住拖动目录 · 右键恢复默认位置":IsExtras(e.X)?"打开扩展记录":compact?"展开目录":"收起目录");
   }
   protected override void OnMouseDown(MouseEventArgs e){
    base.OnMouseDown(e);down=null;downHeader=false;
    if(e.Button!=MouseButtons.Left||view==null)return;
    downPoint=PointToScreen(e.Location);downHeader=e.Y<header;
-   if(!downHeader){int i=(e.Y-header)/row+first;if(i>=0&&i<Rows.Count)down=Rows[i];}
+   if(IsGrip(e.X,e.Y)&&!navigating){
+     dragArea=AllowedArea();if(dragArea.IsEmpty)return;
+     generation++;position.Press(downPoint,Location);tip.Active=false;hover=-1;tipIndex=-1;
+     Cursor=Cursors.SizeAll;Capture=true;
+   }else if(!downHeader){int i=(e.Y-header)/row+first;if(i>=0&&i<Rows.Count)down=Rows[i];}
   }
   protected override void OnMouseUp(MouseEventArgs e){
+   if(position.Armed){
+     if(e.Button!=MouseButtons.Left){CancelDrag();return;}
+     Point pointer=PointToScreen(e.Location);
+     Point at=position.Move(pointer,dragArea,Size,scale);
+     bool moved=position.Moving;
+     if(moved&&Location!=at)Location=at;
+     releasing=true;
+     bool saved=position.Drop(dragArea,Bounds,scale);
+     if(Capture)Capture=false;
+     releasing=false;tip.Active=true;tipIndex=-1;down=null;downHeader=false;
+     if(view==null)return;
+     if(moved)dragCount++;
+     if(!saved)Alert("已移动，本次无法保存位置");
+     if(!moved){compact=!compact;Fit();}
+     next=DateTime.MinValue;
+     return;
+   }
    if(view==null)return;
    if(e.Button==MouseButtons.Right){
     int pos=e.Y>=header?(e.Y-header)/row+first:-1;
     if(pos>=0&&pos<Rows.Count){
       var it=Rows[pos];var actions=new ContextMenuStrip();
       actions.Items.Add("复制当前文字",null,(s,a)=>{try{Clipboard.SetText(it.Name);}catch{}});
+      actions.Items.Add("恢复目录默认位置",null,(s,a)=>ResetPosition());
       actions.Items.Add("退出左侧目录",null,(s,a)=>Close());
       actions.Closed+=(s,a)=>actions.Dispose();actions.Show(this,e.Location);
     }else menu.Show(this,e.Location);
@@ -297,7 +436,7 @@ namespace SideRead {
    if(e.Button!=MouseButtons.Left)return;
    var pressed=down;down=null;var pt=PointToScreen(e.Location);
    if(Math.Abs(pt.Y-downPoint.Y)>D(6)||Math.Abs(pt.X-downPoint.X)>D(10))return;
-   if(e.Y<header&&downHeader){if(view.Bound&&Width>D(179)&&e.X>Width-D(83)&&e.X<=Width-D(36))OpenExtras();else{compact=!compact;Fit();}return;}
+   if(e.Y<header&&downHeader){if(IsExtras(e.X))OpenExtras();else{compact=!compact;Fit();}return;}
    int i=(e.Y-header)/row+first;
    if(i<0||i>=Rows.Count)return;
    if(pressed!=null&&Object.ReferenceEquals(Rows[i],pressed))Jump(pressed);
@@ -316,9 +455,11 @@ namespace SideRead {
     Color hoverbg=dark?Color.FromArgb(46,49,50):Color.FromArgb(246,248,248);
     using(var line=new Pen(divider,Math.Max(1,D(0.8))))using(var secondary=new Pen(gray,Math.Max(1,D(1.25))))using(var spot=new SolidBrush(active))using(var hoverBrush=new SolidBrush(hoverbg)){
       int mid=header/2;
-      for(int i=-1;i<2;i++)g.DrawLine(secondary,pad,mid+D(i*4),pad+D(11-i*2),mid+D(i*4));
+      using(var dots=new SolidBrush(gray)){
+       for(int j=-1;j<=1;j++)for(int i=0;i<2;i++)g.FillEllipse(dots,pad+D(1+5*i),mid+D(5*j)-D(1.15),Math.Max(2,D(2.3)),Math.Max(2,D(2.3)));
+      }
       string title=questions?"全部问答":"回答目录";
-      Draw(g,title,bold,ink,new Rectangle(pad+D(23),0,Width-D(80),header));
+      Draw(g,title,bold,ink,new Rectangle(pad+D(23),0,Width-D(view.Bound&&Width>D(179)?119:71),header));
       
       if(view.Bound&&Width>D(179))Draw(g,"扩展",small,gray,new Rectangle(Width-D(80),0,D(42),header));
       int ax=Width-D(18),dy=compact?1:-1;
@@ -328,6 +469,7 @@ namespace SideRead {
       if(n>0)g.DrawLine(line,pad,header+D(4),pad,header+n*row-D(4));
       for(int j=0;j<n;j++){
         int y=header+j*row;
+        if(y+row<=e.ClipRectangle.Top||y>=e.ClipRectangle.Bottom)continue;
         Target v=rows[first+j];int inset=D(25+Math.Min(3,v.Level)*13);
         if(j+first==hover)g.FillRectangle(hoverBrush,pad+D(3),y,Width-pad-D(4),row);
         if(v.Selected)g.FillRectangle(spot,pad-D(1),y+D(5),D(2.5),row-D(10));

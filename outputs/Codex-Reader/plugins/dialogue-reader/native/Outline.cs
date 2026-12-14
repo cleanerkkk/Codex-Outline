@@ -23,7 +23,8 @@ class Mark {
 }
 class Outline {
  public List<Target> Heads=new List<Target>(),List=new List<Target>();
- public List<Target> Questions{get{return List.Where(t=>t.Question).ToList();}}
+ public List<Target> Questions{get{if(cachedQuestions==null)cachedQuestions=List.Where(t=>t.Question).ToList();return cachedQuestions;}}
+ List<Target> cachedQuestions;
  public int CurrentQuestion{get{
   var qs=Questions;
   int active=qs.FindLastIndex(v=>v.Index<=Active);return active<0?0:active;
@@ -43,8 +44,9 @@ class Outline {
    var hits=candidates.Where(e=>e.Pos>=min&&Same(e.Key,key)).OrderByDescending(e=>e.Level>0).ThenByDescending(e=>e.Key==key).ThenBy(e=>near<0?e.Pos:Math.Abs(e.Pos-near));
    return hits.FirstOrDefault();
  }
- static List<Mark> Marks(List<Entry> visible, Item[] data) {
-   var matches=new List<Mark>();
+ static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Item[],Dictionary<string,List<Mark>>> cueIndex=
+  new System.Runtime.CompilerServices.ConditionalWeakTable<Item[],Dictionary<string,List<Mark>>>();
+ static Dictionary<string,List<Mark>> IndexText(Item[] data) {
    var keys=new Dictionary<string,List<Mark>>(StringComparer.Ordinal);
    Action<string,int,int,int> add=(str,n,h,score)=>{
       var k=Scan.Normalize(str);if(k.Length<1)return;
@@ -57,6 +59,11 @@ class Outline {
     for(int j=0;j<it.heads.Length;j++)add(it.heads[j].title,i,j,70);
     foreach(var cue in it.cues)add(cue.text,i,cue.h,16);
    }
+   return keys;
+ }
+ static List<Mark> Marks(List<Entry> visible, Item[] data) {
+   var matches=new List<Mark>();
+   var keys=cueIndex.GetValue(data,IndexText);
    foreach(var x in visible){
     List<Mark> results;
     if(!keys.TryGetValue(x.Key.Substring(0,Math.Min(6,x.Key.Length)),out results))continue;

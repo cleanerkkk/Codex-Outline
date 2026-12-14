@@ -68,6 +68,7 @@ if(require.main===module){
   const idx=path.join(home,'session_index.jsonl');
   let active='',reader,prev='',threadNames=[],stamp=0,hints=[],matched=false,serial=0;
   const completed=new Map();
+  let dirty=true,lastBytes=-1,lastFile='';
   function pollIndex(){
     try{
       const stat=fs.statSync(idx);
@@ -77,7 +78,7 @@ if(require.main===module){
         if(!l.trim())continue;
         try{const row=JSON.parse(l);if(row.id&&row.thread_name)latest.set(row.id,row)}catch{}
       }
-      threadNames=[...latest.values()];stamp=stat.mtimeMs;
+      threadNames=[...latest.values()];stamp=stat.mtimeMs;dirty=true;
     }catch{}
   }
   function select(target,identified){
@@ -92,11 +93,15 @@ if(require.main===module){
   function refresh(){
     try{
       pollIndex();
-      const exact=matchingId(threadNames,hints);
-      if(exact)select(exact,true);
-      else if(!reader||hints.length)select(id,false);
+      if(dirty){
+        const exact=matchingId(threadNames,hints);
+        if(exact)select(exact,true);else if(!reader||hints.length)select(id,false);
+        dirty=false;
+      }
       if(!reader)return;
-      const db=reader.read();
+      const bytes=fs.statSync(reader.file).size;
+      if(reader.file===lastFile&&bytes===lastBytes&&prev)return;
+      const db=reader.read();lastFile=reader.file;lastBytes=reader.size;
       const keys=db.turns.map(t=>t.items.map(m=>m.id+'-'+m.text.length).join(',')).join(':')+'|'+matched;
       if(keys!==prev){
         prev=keys;
@@ -114,7 +119,7 @@ if(require.main===module){
   const input=require('node:readline').createInterface({input:process.stdin});
   input.on('line',line=>{try{
     const obj=JSON.parse(line);
-    if(obj.cmd==='header'&&Array.isArray(obj.values)){hints=obj.values.filter(v=>typeof v==='string'&&v.length<250).slice(0,22);refresh()}
+    if(obj.cmd==='header'&&Array.isArray(obj.values)){hints=obj.values.filter(v=>typeof v==='string'&&v.length<250).slice(0,22);dirty=true;refresh()}
     if(obj.cmd==='extra'&&reader&&obj.serial===serial&&Number.isSafeInteger(obj.seq)){
       const db=reader.read(), send=(a)=>process.stdout.write(JSON.stringify({extra:{seq:obj.seq,...a}})+'\n');
       if(obj.mode==='list'){

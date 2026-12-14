@@ -35,10 +35,10 @@ namespace SideRead {
    public PageScroll WithPercent(double value){var copy=(PageScroll)MemberwiseClone();copy.Percent=value;return copy;}
    public PageScroll Reflow(double percent,double size){var p=WithPercent(percent);p.View=size;return p;}
    public double Distance(){return Node!=null&&View>0&&View<100?Box.Height*(100.0/View-1.0):0;}
-   public bool Read(out double y,out double size){
+   public bool Read(out double y,out double size,bool verifySize=true){
     y=Percent;size=View;
     if(Pattern==null)return false;
-    try{var now=Pattern.Current;y=now.VerticalScrollPercent;size=now.VerticalViewSize;return y>=0&&size>0&&size<=100;}catch{return false;}
+    try{var now=Pattern.Current;y=now.VerticalScrollPercent;if(verifySize)size=now.VerticalViewSize;return y>=0&&size>0&&size<=100;}catch{return false;}
    }
    public static double TopOf(Entry entry){
     if(entry==null||entry.Node==null)return double.NaN;
