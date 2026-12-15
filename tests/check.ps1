@@ -1,4 +1,4 @@
-param([switch]$Menus,[switch]$Editors)
+param([switch]$Menus,[switch]$Editors,[switch]$Benchmark)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $plugin = Join-Path $repo 'outputs\Codex-Reader\plugins\dialogue-reader'
@@ -13,10 +13,12 @@ $cases = [ordered]@{
     'RailTests' = 'RailTests'
     'SelectionTests' = 'SelectionTests'
     'AnnotationTests' = 'SideRead.AnnotationTests'
+    'ViewportTests' = 'SideRead.ViewportTests'
     'AlignTests' = 'SideRead.AlignTests'
 }
 if ($Menus) { $cases['TestDismiss'] = 'SideRead.TestDismiss' }
 if ($Editors) { $cases['EditorTests'] = 'SideRead.EditorTests' }
+if ($Benchmark) { $cases['NavigateBench'] = 'SideRead.NavigateBench' }
 foreach ($name in $cases.Keys) {
     $exe = Join-Path $area ($name+'.exe')
     $caseFile = Join-Path $PSScriptRoot ($name+'.cs')

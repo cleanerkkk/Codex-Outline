@@ -20,10 +20,10 @@ namespace SideRead {
    public void Wake(long now){next=0;quickUntil=now+720;}
    public void ObserveSelection(long now){selectUntil=now+1300;}
    public bool CheckSelection(long now){return now<selectUntil;}
-   public bool Due(long now,bool occupied){
+   public bool Due(long now,bool occupied,bool quiet=false){
      if(now<next)return false;
      // An idle check is just the focused element, never the conversation tree.
-     next=now+(now<quickUntil?75:occupied||now<until||CheckSelection(now)?145:360);
+     next=now+(now<quickUntil?75:occupied||now<until||CheckSelection(now)?145:quiet?980:360);
      return true;
    }
    public void Reset(){next=quickUntil=selectUntil=until=0;}
@@ -77,6 +77,7 @@ namespace SideRead {
    }
    volatile bool inFlight;
    Result completed;
+   public void Wake(){logic.Wake(time.ElapsedMilliseconds);}
    public void Reset(){
      mouseDown=dragging=originBody=selected=pressedInTable=hiddenLast=false;
      editor=null;last=IntPtr.Zero;logic.Reset();controlAt=-10000;lastTOC=lastTicks=Rectangle.Empty;serial++;
@@ -151,7 +152,7 @@ namespace SideRead {
    // The non-activating overlay's message queue may miss a click in Codex.
    // Check only the physical left button while the host is in front.
    [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
-   public bool HideFor(Scan scan,Rectangle toc,Rectangle ticks,bool toolPress){
+   public bool HideFor(Scan scan,Rectangle toc,Rectangle ticks,bool toolPress,bool quiet=false){
      if(scan==null)return false;
      if(scan.Handle!=last){Reset();last=scan.Handle;}
      long now=time.ElapsedMilliseconds;Point cursor=Cursor.Position;
@@ -182,7 +183,7 @@ namespace SideRead {
        mouseDown=originBody=dragging=pressedInTable=false;
      }
      if(dragging||selected||(!embedded&&Control.ModifierKeys.HasFlag(Keys.Shift)))logic.ObserveSelection(now);
-     if(!inFlight&&!toolPress&&(!lastTOC.IsEmpty||!lastTicks.IsEmpty)&&logic.Due(now,editor!=null||selected))
+     if(!inFlight&&!toolPress&&(!lastTOC.IsEmpty||!lastTicks.IsEmpty)&&logic.Due(now,editor!=null||selected,quiet))
        Probe(scan,lastTOC,lastTicks,logic.CheckSelection(now));
      bool h=logic.Block(now,dragging||selected||editor!=null);if(h&&!hiddenLast)hides++;hiddenLast=h;return h;
    }

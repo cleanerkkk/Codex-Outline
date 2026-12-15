@@ -32,12 +32,24 @@ namespace SideRead {
      var result=new PageScroll();
      if(s.Document==null)return result;
      double score=0;
+     if(s.Pane!=null)try{
+       object raw;
+       if(s.Pane.Node.TryGetCurrentPattern(ScrollPattern.Pattern,out raw)){
+         var scroll=(ScrollPattern)raw;
+         var p=scroll.Current;
+         if(p.VerticallyScrollable)return new PageScroll{Node=s.Pane.Node,Box=s.Pane.Box,Pattern=scroll,View=p.VerticalViewSize,Percent=p.VerticalScrollPercent,Count=1};
+         // A short conversation has nothing to scroll. A nested code block
+         // or a table with its own scrollbar must not become the chat.
+         return result;
+       }
+     }catch(ElementNotAvailableException){return result;}catch(InvalidOperationException){}
      try{
        var cc=new CacheRequest();cc.Add(UI.BoundingRectangleProperty);cc.Add(ScrollPattern.Pattern);cc.Add(ScrollPattern.VerticallyScrollableProperty);cc.Add(ScrollPattern.VerticalViewSizeProperty);cc.Add(ScrollPattern.VerticalScrollPercentProperty);
        using(cc.Activate()){
-        var nodes=s.Document.FindAll(TreeScope.Subtree,new PropertyCondition(UI.IsScrollPatternAvailableProperty,true));
+        var nodes=(s.Pane==null?s.Document:s.Pane.ConversationScope()).FindAll(TreeScope.Subtree,new PropertyCondition(UI.IsScrollPatternAvailableProperty,true));
         foreach(UI n in nodes){
           Rect b=n.Cached.BoundingRectangle;if(b.IsEmpty||b.Height<90*s.Dpi||b.Width<100*s.Dpi)continue;
+          if(s.Pane!=null&&(b.Left<s.Pane.Box.Left-6*s.Dpi||b.Right>s.Pane.Box.Right+6*s.Dpi||b.Right<s.BodyEnd-32*s.Dpi))continue;
           var p=((ScrollPattern)n.GetCachedPattern(ScrollPattern.Pattern)).Cached;if(!p.VerticallyScrollable)continue;
           result.Count++;
           double sc=b.Height*b.Width;
@@ -65,6 +77,7 @@ namespace SideRead {
     if(scan==null||t==null||t.Node==null){result.Result="not-loaded";return result;}
     if(!Native.IsCodex(scan.Handle)||scan.Handle!=Native.GetForegroundWindow()){result.Result="not-current";return result;}
     try{
+     if(scan.Pane!=null&&!scan.Pane.Matches()){result.Result="pane-changed";return result;}
      var key=Scan.Normalize(t.Node.Current.Name);
      if(key!=t.Key||(!item.Message&&key!=item.Key)){result.Result="changed-target";return result;}
      var v=scan.Scroll;

@@ -56,11 +56,10 @@ namespace SideRead {
   public static int Clamp(int v,int lo,int hi){return Math.Max(lo,Math.Min(v,hi));}
   public static Rectangle Area(Outline o,Rectangle desktop){
     var s=o.Current;int pad=(int)Math.Ceiling(7*s.Dpi);
-    int left=Math.Max(s.Frame.L,s.MainX)+pad;
-    if(!s.Scroll.Box.IsEmpty&&s.Scroll.Box.Width>0)left=Math.Max(left,(int)Math.Ceiling(s.Scroll.Box.Left)+pad);
+    int left=ChatViewport.Left(s)+pad;
     if(o.Rail.Visible)left=Math.Max(left,o.Rail.Bounds.Right+pad);
     if(!s.MarkerBounds.IsEmpty)left=Math.Max(left,(int)Math.Ceiling(s.MarkerBounds.Right)+pad);
-    int top=s.Frame.T+(int)Math.Round(55*s.Dpi),right=s.Frame.Rt-pad,bottom=s.Frame.B-pad;
+    int top=s.Frame.T+(int)Math.Round(55*s.Dpi),right=ChatViewport.Right(s)-pad,bottom=s.Frame.B-pad;
     if(!s.Scroll.Box.IsEmpty&&s.Scroll.Box.Width>0){
       top=Math.Max(top,(int)Math.Ceiling(s.Scroll.Box.Top)+pad);
       right=Math.Min(right,(int)Math.Floor(s.Scroll.Box.Right)-pad);

@@ -23,6 +23,10 @@ namespace SideRead {
    Check(a.Due(9590,false)&&a.Due(9950,false),"keyboard and missed mouse click fallback");
    a.Block(10000,true);a.Reset();
    Check(!a.Block(10001,false)&&a.Due(10001,false),"do not retain another chat's state");
+   a.Reset();
+   Check(a.Due(11000,false,true)&&!a.Due(11500,false,true),"idle checks back off");
+   a.Wake(11520);Check(a.Due(11520,false),"input cancels the idle delay");
+   Check(a.Due(12270,true,true)&&a.Due(12420,true,true),"never delay an open editor");
   }
   static void Geometry(float z,int left,int top){
    Func<int,int> px=k=>(int)Math.Round(k*z);

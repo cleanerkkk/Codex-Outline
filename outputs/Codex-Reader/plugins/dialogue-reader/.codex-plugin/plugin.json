@@ -1,12 +1,12 @@
 {
   "name": "dialogue-reader",
-  "version": "1.4.4",
-  "description": "在 Windows Codex 原聊天里按问题或小标题定位。支持顶部对齐、拖动与一键复位、深浅色菜单。",
+  "version": "1.5.0",
+  "description": "在 Windows Codex 的原对话里按提问或章节跳转。打开右侧预览时自动隐藏，关闭后恢复。",
   "skills": "./skills/",
   "interface": {
     "displayName": "对话阅读",
     "shortDescription": "阅读原对话，快速复位目录与定位章节",
-    "longDescription": "在本机解析对话。拖动顶部六点或标题可以移动回答目录，短线固定。长对话分段展示，滚动时优先复用已测量的小标题位置。可选独立阅读面板。",
+    "longDescription": "在本机解析对话。目录可以单独移动，问答短线固定。打开右侧文件或聊天区没有安全留白时，导航会自动隐藏。滚动时优先复用已测量的章节位置。",
     "developerName": "本地工具",
     "category": "Productivity",
     "capabilities": [

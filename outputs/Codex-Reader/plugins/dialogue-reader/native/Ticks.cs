@@ -15,6 +15,9 @@ namespace SideRead {
    }
    public void Preview(Target item,Point at,Outline outline,bool night,int ordinal,int totalCount){
      var area=Screen.FromPoint(at).WorkingArea;
+     var host=outline.Current;
+     if(host!=null)area=Rectangle.Intersect(area,Rectangle.FromLTRB(ChatViewport.Left(host),host.Frame.T,ChatViewport.Right(host),host.Frame.B));
+     if(area.Height<100*outline.Zoom){Hide();return;}
      int width=Math.Min((int)(outline.Zoom*444),area.Right-at.X-16);
      if(width<140){Hide();return;}
      dark=night;question="第 "+ordinal+" 问   /   "+totalCount+"\r\n\r\n"+item.Name;offset=0;margin=(int)(outline.Zoom*14);
@@ -76,7 +79,8 @@ namespace SideRead {
      qs=list;
      if(Bounds!=rail.Bounds)Bounds=rail.Bounds;
      int currentIndex=current.CurrentQuestion;
-     if(newList||!Visible||(selected!=currentIndex&&!Bounds.Contains(Cursor.Position)))first=rail.Follow(first,currentIndex);
+     // Hiding for a preview or annotation must not reset a manually browsed range.
+     if(!same||selected<0||(selected!=currentIndex&&(!Visible||!Bounds.Contains(Cursor.Position))))first=rail.Follow(first,currentIndex);
      first=rail.Limit(first);bool paint=newList||newTheme||!Visible||currentIndex!=selected;selected=currentIndex;
      if(!Visible)Show();if(paint)Invalidate();
    }

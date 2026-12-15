@@ -80,6 +80,15 @@ class Outline {
  internal static bool Waiting(Item[] data){
    return data!=null&&data.Length>0&&data[data.Length-1].pending&&data[data.Length-1].role=="user";
  }
+ internal static bool AppendedPrompt(Item[] previous,Item[] current){
+   if(previous==null||previous.Length==0||!Waiting(current)||current.Length<=previous.Length)return false;
+   for(int i=0;i<previous.Length;i++){
+     var a=previous[i];var b=current[i];
+     if(String.IsNullOrEmpty(a.id)||a.id!=b.id||a.role!=b.role||a.label!=b.label)return false;
+   }
+   for(int i=previous.Length;i<current.Length;i++)if(current[i].role!="user")return false;
+   return true;
+ }
  internal static bool NearEnd(double percent,double size,double height,float dpi){
    if(percent<0||size<=0||size>=100||height<=0)return false;
    double travel=Landing.Distance(height,size);
@@ -101,8 +110,9 @@ class Outline {
  public static Outline Create(Scan scan,Item[] data,int prefer=-1,bool exactChat=false){
   var state=new Outline{Current=scan,Zoom=scan.Dpi,Data=data};
   var r=scan.Frame;var z=scan.Dpi;int left=scan.BodyX;
-  if(scan.Result!="ok"||r.Height<240*z)return state;
-  var x0=scan.MainX;int side=Math.Max(scan.SideEnd,x0);
+  if(scan.Result!="ok"||r.Height<240*z||!ChatViewport.Fits(scan))return state;
+  if(scan.Pane!=null&&scan.Pane.BlockReason(r)!=null)return state;
+  int side=Math.Max(scan.SideEnd,ChatViewport.Left(scan));
   var all=scan.Elements.Where(e=>e.Box.IsEmpty||e.Box.Right>=left-35*z&&e.Box.Left<scan.BodyEnd+16*z).ToList();
   var vis=all.Where(e=>e.Visible&&e.Box.Top<r.B-65*z&&e.Box.Bottom>r.T+46*z&&e.Box.Left>left-40*z&&e.Box.Left<scan.BodyEnd).ToList();
   double line=scan.Scroll.Node!=null?scan.Scroll.Box.Top+66*z:r.T+Math.Max(128*z,r.Height*.164);
