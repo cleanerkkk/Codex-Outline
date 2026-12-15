@@ -76,6 +76,15 @@ internal class Scan {
   var sb=new StringBuilder();foreach(char ch in x){if(Char.IsLetterOrDigit(ch))sb.Append(Char.ToLowerInvariant(ch)); if(sb.Length>=300)break;}return sb.ToString();
  }
  static Condition Is(ControlType t){return new PropertyCondition(UI.ControlTypeProperty,t);}
+ // Dot shares the Windows process, caption and composer geometry with Codex.
+ // Only the active top-level document counts. A sidebar button, question or
+ // heading mentioning Dot is never a mode switch.
+ internal static bool IsDot(string documentName){
+   if(String.IsNullOrWhiteSpace(documentName))return false;
+   var title=documentName.Normalize(NormalizationForm.FormKC).Trim(' ','\t','\r','\n','\u200b','\ufeff');
+   return Regex.IsMatch(title,@"^(?:(?:ChatGPT|Codex)\s*[-–—|·]\s*)?Dot(?:\s*[-–—|·]\s*(?:ChatGPT|Codex))?$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+ }
+ internal bool InDot{get{return Result=="dot"||(Labels.Count>=2&&IsDot(Labels[1]));}}
  static int ToLevel(object obj){try{int k=Convert.ToInt32(obj);if(k>=80050)k-=80050;return k>0&&k<=9?k:0;}catch{return 0;}}
  public static Scan Capture(IntPtr h,Scan previous=null){
   var s=new Scan{Handle=h,Dpi=Native.Zoom(h),Result="ok"};var watch=Stopwatch.StartNew();
@@ -99,6 +108,7 @@ internal class Scan {
    if(doc==null){s.Result="no-document";return s;}
    s.Document=doc;s.DocCount=1;
    s.Labels.Add(root.Current.Name??"");s.Labels.Add(doc.Current.Name??"");
+   if(s.InDot){s.Result="dot";return s;}
    var topArea=new List<Entry>();
    var db=doc.Current.BoundingRectangle;
    s.MainX=(int)db.Left;s.MainWidth=(int)db.Width;
@@ -106,6 +116,7 @@ internal class Scan {
      s.Pane=previous.Pane.Refresh(s);
    if(s.Pane==null)s.Pane=ChatViewport.Locate(s);
    if(s.Pane==null){s.Result="no-chat";return s;}
+   s.Pane.Document=doc;s.Pane.DocumentName=s.Labels[1];
    var field=s.Pane.Field;
    s.EditX=(int)field.Left;s.EditY=(int)field.Top;s.EditWidth=(int)field.Width;s.EditHeight=(int)field.Height;
    s.BodyX=s.EditX-(int)(20*s.Dpi);s.BodyEnd=s.EditX+s.EditWidth+(int)(19*s.Dpi);
@@ -178,6 +189,9 @@ internal class Scan {
    double startX=s.Scroll.Node==null?Math.Max(s.SideEnd,r.L):s.Scroll.Box.Left;
    foreach(var candidate in topArea.Where(e=>e.Box.Top<floor&&e.Box.Left>=startX-3*s.Dpi&&e.Box.Left<Math.Max(s.EditX,startX+450*s.Dpi)).OrderBy(e=>e.Box.Left))
      if(!s.Labels.Contains(candidate.Text))s.Labels.Add(candidate.Text);
+   // A busy accessibility query may finish after a mode or thread change.
+   var liveName=doc.Current.Name??"";
+   if(liveName!=s.Labels[1])s.Result=IsDot(liveName)?"dot":"changed-page";
   }catch(Exception e){s.Result=e.GetType().Name;}
   s.Elapsed=(int)watch.ElapsedMilliseconds;return s;
  }
@@ -187,7 +201,7 @@ internal class Scan {
  }
  public bool SamePage(){
   try{
-   if(Pane!=null&&!Pane.Matches())return false;
+   if(InDot||Pane!=null&&!Pane.Matches())return false;
    if(Root==null||Document==null||Labels.Count<2||Root.Current.Name!=Labels[0]||Document.Current.Name!=Labels[1])return false;
    if(Scroll.Node!=null&&(Pane==null||!Object.ReferenceEquals(Scroll.Node,Pane.Node))){
     Rect b=Scroll.Node.Current.BoundingRectangle;

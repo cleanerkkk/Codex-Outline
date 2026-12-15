@@ -86,7 +86,9 @@ function index(data){
 
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const titleKey=s=>String(s||'').normalize('NFKC').replace(/[\u200b-\u200f\ufffc]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+const dotPage=name=>/^(?:(?:codex|chatgpt)\s*[-–—|·]\s*)?dot(?:\s*[-–—|·]\s*(?:codex|chatgpt))?$/.test(titleKey(name));
 function matchingId(index,candidates){
+  if(!candidates.length||dotPage(candidates[candidates.length>1?1:0]))return '';
   const exact=new Map();
   for(const x of index){
     if(!x.id||!x.thread_name)continue;
@@ -94,16 +96,20 @@ function matchingId(index,candidates){
     if(!exact.has(key))exact.set(key,new Set());
     exact.get(key).add(x.id);
   }
+  const matches=new Set();
   for(const text of candidates){
     const key=titleKey(text).replace(/^(?:codex|chatgpt)\s+[-—|]\s+/,'').replace(/\s+[-—|]\s+(?:codex|chatgpt)$/,'');
-    const found=exact.get(key);if(found&&found.size===1)return [...found][0];
+    if(!key||/^(?:dot|codex|chatgpt)$/.test(key))continue;
+    const found=exact.get(key);
+    if(found&&found.size>1)return '';
+    if(found)matches.add([...found][0]);
   }
-  return '';
+  return matches.size===1?[...matches][0]:'';
 }
 if(require.main===module){
   const home=process.env.CODEX_HOME||path.join(os.homedir(),'.codex');
   const idx=path.join(home,'session_index.jsonl');
-  let active='',reader,prev='',threadNames=[],stamp=0,hints=[],matched=false,serial=0;
+  let active='',reader,prev='',threadNames=[],stamp=0,hints=[],matched=false,serial=0,binding=0;
   const completed=new Map();
   let watcher=null,timer=null;
   function watchActive(file){
@@ -127,22 +133,30 @@ if(require.main===module){
       threadNames=[...latest.values()];stamp=stat.mtimeMs;dirty=true;
     }catch{}
   }
-  function select(target,identified){
-    if(!target)return;
+  function clear(){
+    if(watcher)watcher.close();
+    watcher=null;clearTimeout(timer);timer=null;
+    if(reader)serial++;
+    active='';reader=null;matched=false;prev='';lastFile='';lastBytes=-1;
+    completed.clear();
+  }
+  function select(target){
+    if(!target){clear();return}
     if(target!==active){
-      try{reader=new Tail(findFile(target,home));}catch{return}
+      try{reader=new Tail(findFile(target,home));}catch{clear();return}
       active=target;serial++;prev='';completed.clear();watchActive(reader.file);
     }
-    if(matched!==identified)prev='';
-    matched=identified;
+    matched=true;
   }
+  const empty=()=>process.stdout.write(JSON.stringify({items:[],matched:false,primary:false,serial,binding})+'\n');
   function refresh(){
+    if(!binding||!hints.length)return;
     try{
       pollIndex();
       if(dirty){
-        const exact=matchingId(threadNames,hints);
-        if(exact)select(exact,true);else if(!reader||hints.length)select(id,false);
+        select(matchingId(threadNames,hints));
         dirty=false;
+        if(!reader){empty();return}
       }
       if(!reader)return;
       const bytes=fs.statSync(reader.file).size;
@@ -162,16 +176,24 @@ if(require.main===module){
         if(tail&&tail.role==='user'&&db.cur&&['active','stopped'].includes(db.cur.status)){
           items[items.length-1]={...tail,pending:true};
         }
-        process.stdout.write(JSON.stringify({items,matched,primary:active===id,serial})+'\n');
+        process.stdout.write(JSON.stringify({items,matched,primary:active===id,serial,binding})+'\n');
       }
-    }catch{}
+    }catch{clear();dirty=true;empty()}
   }
   const input=require('node:readline').createInterface({input:process.stdin});
   input.on('line',line=>{try{
     const obj=JSON.parse(line);
-    if(obj.cmd==='header'&&Array.isArray(obj.values)){hints=obj.values.filter(v=>typeof v==='string'&&v.length<250).slice(0,22);dirty=true;refresh()}
+    if(obj.cmd==='header'&&Array.isArray(obj.values)){
+      if(!Number.isSafeInteger(obj.binding)||obj.binding<=binding)return;
+      binding=obj.binding;
+      hints=obj.values.slice(0,22).map(v=>typeof v==='string'&&v.length<250?v:'');
+      if(!hints.length||dotPage(hints[hints.length>1?1:0])){
+        hints=[];clear();empty();return;
+      }
+      dirty=true;prev='';refresh();
+    }
     if(obj.cmd==='extra'&&reader&&obj.serial===serial&&Number.isSafeInteger(obj.seq)){
-      const db=reader.read(), send=(a)=>process.stdout.write(JSON.stringify({extra:{seq:obj.seq,...a}})+'\n');
+      const db=reader.read(), send=(a)=>process.stdout.write(JSON.stringify({extra:{seq:obj.seq,serial,...a}})+'\n');
       if(obj.mode==='list'){
         const logs=Object.values(db.extra('tools')).flat().map((x,i)=>({id:x.id,label:(i+1)+'   '+x.name+'   '+(x.done?(x.length||0)+' 字符':'进行中')}));
         send({logs});
@@ -186,6 +208,8 @@ if(require.main===module){
   input.on('close',()=>process.exit(0));process.stdout.on('error',()=>process.exit(0));
   // The active file watcher drives quick updates. This fallback also handles
   // imported files and machines where file notifications are unavailable.
-  refresh();setInterval(refresh,1000);
+  // A launch thread is not evidence of which document is being viewed.
+  // Do not open any session until the active chat is uniquely identified.
+  setInterval(refresh,1000);
 }
-module.exports={index,matchingId};
+module.exports={index,matchingId,dotPage};

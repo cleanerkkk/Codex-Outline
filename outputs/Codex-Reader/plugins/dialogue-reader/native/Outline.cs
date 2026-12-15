@@ -110,7 +110,7 @@ class Outline {
  public static Outline Create(Scan scan,Item[] data,int prefer=-1,bool exactChat=false){
   var state=new Outline{Current=scan,Zoom=scan.Dpi,Data=data};
   var r=scan.Frame;var z=scan.Dpi;int left=scan.BodyX;
-  if(scan.Result!="ok"||r.Height<240*z||!ChatViewport.Fits(scan))return state;
+  if(scan.InDot||scan.Result!="ok"||r.Height<240*z||!ChatViewport.Fits(scan))return state;
   if(scan.Pane!=null&&scan.Pane.BlockReason(r)!=null)return state;
   int side=Math.Max(scan.SideEnd,ChatViewport.Left(scan));
   var all=scan.Elements.Where(e=>e.Box.IsEmpty||e.Box.Right>=left-35*z&&e.Box.Left<scan.BodyEnd+16*z).ToList();
@@ -223,18 +223,38 @@ class Outline {
   return state;
  }
 }
-public class MessageIndex {public Item[] items;public bool matched;public bool primary;public int serial;public MoreData extra;}
+public class MessageIndex {public Item[] items;public bool matched;public bool primary;public int serial,binding;public MoreData extra;}
+// A previous reader can still be finishing a large response when the user
+// switches documents. Publish an immutable snapshot only for the current request.
+internal sealed class ThreadBinding {
+  int version;
+  volatile MessageIndex state=new MessageIndex{items=new Item[0]};
+  public MessageIndex Current{get{return state;}}
+  public int Reset(){
+    lock(this){version++;state=new MessageIndex{items=new Item[0],binding=version,serial=-version};return version;}
+  }
+  public bool Accept(MessageIndex update){
+    lock(this){
+      if(version==0||update==null||update.binding!=version||update.items==null)return false;
+      if(!update.matched&&update.items.Length>0)return false;
+      state=update;return true;
+    }
+  }
+}
 internal class DataSource:IDisposable,IRecordSource {
  int IRecordSource.Serial{get{return Serial;}}
- public volatile Item[] Items=new Item[0];Process child;
- public volatile bool Matched=false,Primary=true;
- public volatile int Serial=0;
+ readonly ThreadBinding binding=new ThreadBinding();Process child;
+ public MessageIndex State{get{return binding.Current;}}
+ public Item[] Items{get{return State.items;}}
+ public bool Matched{get{return State.matched;}}
+ public bool Primary{get{return State.primary;}}
+ public int Serial{get{return State.serial;}}
  public event Action<MoreData> Response;
  int request;
  public int Request(int serial,string mode,string id,bool raw){
    int seq=Interlocked.Increment(ref request);
    try{
-     if(input==null||serial!=Serial)return -1;
+    if(input==null||serial!=Serial||!Matched)return -1;
      string q=new JavaScriptSerializer().Serialize(new {cmd="extra",serial=serial,seq=seq,mode=mode,id=id,raw=raw});
      lock(input){input.WriteLine(q);}return seq;
    }catch{return -1;}
@@ -242,9 +262,19 @@ internal class DataSource:IDisposable,IRecordSource {
  StreamWriter input;string lastCommand="";
  public void Header(List<string> labels){
     if(input==null)return;
-    try{var req=new JavaScriptSerializer().Serialize(new {cmd="header",values=labels.Distinct().Take(22).ToArray()});
-    if(lastCommand!=req){lock(input){input.WriteLine(req);}lastCommand=req;}}catch{}
+    try{
+      var js=new JavaScriptSerializer();
+      var values=labels.Take(22).ToArray();
+      var key=js.Serialize(values);
+      lock(input){
+        if(lastCommand==key)return;
+        int token=binding.Reset();
+        input.WriteLine(js.Serialize(new {cmd="header",values=values,binding=token}));
+        lastCommand=key;
+      }
+    }catch{}
  }
+ public void Suspend(){Header(new List<string>());}
  public void Start(){
    string baseDir=AppDomain.CurrentDomain.BaseDirectory,js=Path.Combine(baseDir,"margin-data.cjs");
    string id=Environment.GetEnvironmentVariable("CODEX_THREAD_ID")??Environment.GetEnvironmentVariable("CODEX_SESSION_ID");
@@ -256,7 +286,7 @@ internal class DataSource:IDisposable,IRecordSource {
    si.EnvironmentVariables.Remove("NODE_OPTIONS");
    child=new Process();child.StartInfo=si;var parser=new JavaScriptSerializer{MaxJsonLength=1024*1024*64};
    child.OutputDataReceived+=(o,e)=>{try{if(!string.IsNullOrEmpty(e.Data)){
-    MessageIndex model=parser.Deserialize<MessageIndex>(e.Data);if(model!=null&&model.extra!=null){var cb=Response;if(cb!=null)cb(model.extra);}else if(model!=null&&model.items!=null){Serial=model.serial;Matched=model.matched;Primary=model.primary;Items=model.items;}
+      MessageIndex model=parser.Deserialize<MessageIndex>(e.Data);if(model!=null&&model.extra!=null){var cb=Response;if(cb!=null&&model.extra.serial==Serial&&Matched)cb(model.extra);}else binding.Accept(model);
     }}catch{}};
    child.ErrorDataReceived+=(o,e)=>{};
    try{child.Start();input=new StreamWriter(child.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true};child.BeginOutputReadLine();child.BeginErrorReadLine();}catch{child=null;}

@@ -15,7 +15,7 @@ namespace SideRead {
   public bool CoversHost,Visible;
   public static RailLayout Calculate(Scan s,int questions){
     RailLayout layout=new RailLayout{Count=questions};
-    if(questions<1||s.Dpi<=0||!ChatViewport.Fits(s)||(s.Pane!=null&&s.Pane.BlockReason(s.Frame)!=null))return layout;
+    if(s.InDot||questions<1||s.Dpi<=0||!ChatViewport.Fits(s)||(s.Pane!=null&&s.Pane.BlockReason(s.Frame)!=null))return layout;
     Func<double,int> px=(v)=>(int)Math.Ceiling(v*s.Dpi);
     int edge=ChatViewport.Left(s);
     int top=Math.Max(s.Frame.T+px(47),s.Scroll.Box.IsEmpty||s.Scroll.Box.Height<=0?s.Frame.T+px(63):(int)Math.Floor(s.Scroll.Box.Top));

@@ -4,7 +4,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 namespace SideRead {
  public class ToolLabel {public string id,label;public override string ToString(){return label;}}
- public class MoreData{public int seq;public ToolLabel[] logs;public string body;public bool masked,clipped;}
+ public class MoreData{public int seq,serial;public ToolLabel[] logs;public string body;public bool masked,clipped;}
  internal interface IRecordSource {
   int Serial{get;}
   event Action<MoreData> Response;

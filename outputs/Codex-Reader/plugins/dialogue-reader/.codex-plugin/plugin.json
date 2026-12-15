@@ -1,7 +1,7 @@
 {
   "name": "dialogue-reader",
-  "version": "1.5.0",
-  "description": "在 Windows Codex 的原对话里按提问或章节跳转。打开右侧预览时自动隐藏，关闭后恢复。",
+  "version": "1.5.1",
+  "description": "在 Windows Codex 的原对话里按提问或章节跳转。进入 Dot 或打开右侧预览时自动隐藏，回到正文后恢复。",
   "skills": "./skills/",
   "interface": {
     "displayName": "对话阅读",

@@ -85,6 +85,7 @@ namespace SideRead {
   string pendingName="";bool downHeader;int fullReads;DateTime lastWheel=DateTime.MinValue;
   void Unlock(){pendingId=-1;pendingArticle=-1;pendingName="";landing=double.NaN;}
   readonly LayoutPause layoutPause=new LayoutPause();
+  System.Windows.Automation.AutomationElement dotPage;
   readonly Stopwatch layoutTime=Stopwatch.StartNew();
   long probeAfter;
   bool probingLayout,quiet;
@@ -92,6 +93,20 @@ namespace SideRead {
   void HideNavigation(){
     down=null;downHeader=false;hover=tipIndex=-1;
     tip.Hide(this);ticks.Hide();Hide();
+  }
+  // Drop both the native window state and the reader binding. Returning to
+  // the same coordinates must never resurrect an outline from another chat.
+  void ChangeDocument(System.Windows.Automation.AutomationElement dot){
+    generation++;dotPage=dot;layoutPause.Clear();pendingSnapshot=null;
+    view=null;sample=null;index=null;lastData=null;boundSerial=0;
+    sections.Reset();jumpMap.Reset();annotation.Reset();Unlock();
+    first=0;oldActive=-2;note=menuTitle=null;canPlace=yielding=restored=popupHidden=false;
+    if(position.Armed)CancelDrag();
+    if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.AppClicked);
+    HideNavigation();ticks.ClearChat();tip.SetToolTip(this,null);
+    source.Suspend();if(details!=null)details.InvalidateIfChanged();
+    probeAfter=0;peek=next=rescan=DateTime.MinValue;
+    if(metrics!=null)Stats("document="+(dot==null?"changed":"dot")+" visible="+Visible+" railVisible="+ticks.Visible+" items="+source.Items.Length+" scans="+fullReads);
   }
   void PauseLayout(ChatViewport pane,string reason){
     generation++;layoutPauses++;pendingSnapshot=null;
@@ -105,16 +120,29 @@ namespace SideRead {
   void CheckLayout(IntPtr h){
     if(probingLayout||layoutTime.ElapsedMilliseconds<probeAfter)return;
     var pane=layoutPause.Active?layoutPause.Watch:view==null?null:view.Current.Pane;
-    if(pane==null)return;
+    var doc=dotPage??(pane==null?null:pane.Document);
+    if(doc==null)return;
     int epoch=generation;var frame=old;
-    probeAfter=layoutTime.ElapsedMilliseconds+(layoutPause.Moving?38:quiet?330:layoutPause.Active?80:95);
+    probeAfter=layoutTime.ElapsedMilliseconds+(layoutPause.Moving?38:quiet?330:layoutPause.Active||dotPage!=null?80:95);
     probingLayout=true;
     ThreadPool.QueueUserWorkItem(o=>{
-      var b=pane.Measure();
+      string title=null;try{title=doc.Current.Name??"";}catch{}
+      bool dot=Scan.IsDot(title);
+      var b=dot||pane==null?System.Windows.Rect.Empty:pane.Measure();
       if(IsDisposed||Disposing)return;
       try{BeginInvoke((Action)(()=>{
         probingLayout=false;
-        if(epoch!=generation||h!=last||position.Armed||suspended||Native.GetForegroundWindow()!=h)return;
+        if(epoch!=generation||h!=last||suspended||Native.GetForegroundWindow()!=h)return;
+        if(dot){
+          if(dotPage==null)ChangeDocument(doc);
+          else if(metrics!=null&&DateTime.Now>=reportAt){
+            Stats("document=dot visible="+Visible+" railVisible="+ticks.Visible+" items="+source.Items.Length+" scans="+fullReads);
+            reportAt=DateTime.Now.AddSeconds(3);
+          }
+          return;
+        }
+        if(dotPage!=null||title==null||pane==null||title!=pane.DocumentName){ChangeDocument(null);return;}
+        if(position.Armed)return;
         if(!layoutPause.Active&&(view==null||view.Current.Pane!=pane))return;
         layoutChecks++;
         if(!layoutPause.Active){
@@ -140,7 +168,10 @@ namespace SideRead {
   void Tick(){
    if(close.WaitOne(0)){Close();return;}
    if(details!=null)details.InvalidateIfChanged();
-   if(menu.Visible||ticks.MenuVisible)return;
+   if(menu.Visible||ticks.MenuVisible){
+     if(last!=IntPtr.Zero&&last==Native.GetForegroundWindow())CheckLayout(last);
+     return;
+   }
    if(position.TakeFailure()){note="位置已应用，但无法保存到磁盘";noticeUntil=DateTime.Now.AddSeconds(4);Invalidate();}
    if(position.Armed){
     if(!Capture||Native.GetForegroundWindow()!=last||!Visible)CancelDrag();
@@ -181,11 +212,11 @@ namespace SideRead {
    if(suspended){clock.Interval=30;suspended=false;restored=true;peek=next=DateTime.MinValue;}
    if(h!=last||now.L!=old.L||now.T!=old.T||now.Width!=old.Width||now.Height!=old.Height){
      bool resizing=h==last;
-     HideNavigation();layoutPause.Clear();probeAfter=0;pendingSnapshot=null;
+     HideNavigation();layoutPause.Clear();dotPage=null;probeAfter=0;pendingSnapshot=null;
      next=resizing?DateTime.Now.AddMilliseconds(80):DateTime.MinValue;
      rescan=DateTime.MinValue;old=now;last=h;sample=null;generation++;restored=false;view=null;index=null;annotation.Reset();yielding=false;
      canPlace=false;Unlock();
-     if(!resizing)sections.Reset();
+     if(!resizing){sections.Reset();jumpMap.Reset();source.Suspend();}
    }
    bool idle=Native.Idle()&&!position.Armed&&!navigating&&down==null&&!ticks.IsPressing;
    if(quiet&&!idle){next=DateTime.MinValue;probeAfter=0;annotation.Wake();}
@@ -193,7 +224,7 @@ namespace SideRead {
    int interval=!layoutPause.Active&&DateTime.Now<movingUntil?15:30;
    if(clock.Interval!=interval)clock.Interval=interval;
    CheckLayout(h);
-   if(layoutPause.Active)return;
+   if(dotPage!=null||layoutPause.Active)return;
    bool letThrough=avoid.Checked&&view!=null&&view.Valid&&(view.Heads.Count>0||view.OfferList)&&view.Current.Handle==h&&annotation.HideFor(view.Current,Visible?Bounds:Rectangle.Empty,ticks.Visible?ticks.Bounds:Rectangle.Empty,down!=null||navigating,quiet);
    if(letThrough!=yielding){
      yielding=letThrough;
@@ -317,6 +348,13 @@ namespace SideRead {
          }else{busy=false;return;}
        }else{
          s=Scan.Capture(h,!pageChanged&&prior!=null?prior.Current:null);capturedAt=DateTime.Now;fullReads++;
+         if(s.InDot||s.Result=="changed-page"){
+           if(!IsDisposed)BeginInvoke((Action)(()=>{
+             busy=false;
+             if(epoch==generation&&h==last)ChangeDocument(s.InDot?s.Document:null);
+           }));
+           return;
+         }
          if(s.Pane!=null&&(s.Result==ChatViewport.Panel||s.Result==ChatViewport.Narrow||!s.Pane.Matches())){
            string why=s.Result==ChatViewport.Panel||s.Result==ChatViewport.Narrow?s.Result:"resizing";
            if(!IsDisposed)BeginInvoke((Action)(()=>{
@@ -331,10 +369,10 @@ namespace SideRead {
          }
        }
      }
-     var snapshot=source.Items;var serial=source.Serial;
+     var dataState=source.State;var snapshot=dataState.items;var serial=dataState.serial;
      if(shift&&!Object.ReferenceEquals(snapshot,snap)){busy=false;next=DateTime.MinValue;return;}
      int previous=prior!=null&&!pageChanged&&Object.ReferenceEquals(snapshot,lastData)?prior.Active:-1;
-     bool exact=source.Matched&&!pageChanged;
+     bool exact=dataState.matched&&!pageChanged;
      Outline layout;
      bool sameLock=prior!=null&&pendingId>=0&&pendingArticle==prior.Active&&pendingId<prior.Heads.Count&&prior.Heads[pendingId].Key==pendingName;
      bool drift=!Double.IsNaN(landing)&&Math.Abs(s.Scroll.Percent-landing)*s.Scroll.Distance()/100.0>16*s.Dpi;
@@ -354,6 +392,7 @@ namespace SideRead {
      BeginInvoke((Action)(()=>{
       busy=false;
       if(generation!=epoch||position.Armed||down!=null||ticks.IsPressing||navigating)return;
+      if(source.State.binding!=dataState.binding){HideNavigation();next=rescan=DateTime.MinValue;return;}
       next=DateTime.Now;lastData=snapshot;boundSerial=serial;restored=false;
       if(s.Result=="COMException"||s.Result=="ElementNotAvailableException"){HideNavigation();rescan=DateTime.MinValue;next=DateTime.Now.AddMilliseconds(240);return;}
       if(pageChanged){
@@ -435,7 +474,7 @@ namespace SideRead {
     }
   }
   void Jump(Target target){
-    if(layoutPause.Active||restored||position.Armed||navigating||view==null||!view.Valid||Native.GetForegroundWindow()!=view.Current.Handle)return;
+    if(dotPage!=null||layoutPause.Active||restored||position.Armed||navigating||view==null||!view.Valid||Native.GetForegroundWindow()!=view.Current.Handle)return;
     var current=view;int epoch=++generation;clickCount++;navigating=true;lastClick="requested";note=null;
     if(!target.Message){
       pendingId=target.Index;pendingArticle=view.Active;pendingName=target.Key;landing=double.NaN;
@@ -525,7 +564,7 @@ namespace SideRead {
   bool IsGrip(int x,int y){return y>=0&&y<header&&x>=0&&x<Width-D(36)&&!IsExtras(x)&&!IsReset(x);}
   void Fit(bool localOnly=false){
    if(position.Armed||view==null||!view.Valid)return;
-   if(layoutPause.Active||restored||suspended||yielding||popupHidden||pause.Checked){ticks.Hide();Hide();return;}
+   if(dotPage!=null||layoutPause.Active||restored||suspended||yielding||popupHidden||pause.Checked){ticks.Hide();Hide();return;}
    if(Native.GetForegroundWindow()!=view.Current.Handle){if(menu.Visible||ticks.MenuVisible)return;ticks.Hide();Hide();return;}
    if(!localOnly)ticks.Render(view,dark,!view.OfferList||!useRail.Checked);
    int count=Rows.Count;
@@ -555,8 +594,8 @@ namespace SideRead {
     try{File.AppendAllText(metrics+".details",DateTime.Now.ToString("HH:mm:ss.fff")+" "+status+Environment.NewLine,Encoding.UTF8);}catch{}
   }
   void OpenExtras(){
-    if(extrasPending||IsDisposed||!IsHandleCreated)return;
-   bool bound=!layoutPause.Active&&!restored&&view!=null&&view.Bound&&view.Current!=null&&(!suspended||(DateTime.Now-retiredAt).TotalSeconds<15);
+   if(dotPage!=null||extrasPending||IsDisposed||!IsHandleCreated)return;
+   bool bound=!layoutPause.Active&&!restored&&source.Matched&&boundSerial==source.Serial&&view!=null&&view.Bound&&view.Current!=null&&(!suspended||(DateTime.Now-retiredAt).TotalSeconds<15);
     int expected=source.Serial;
     IntPtr target=view!=null?view.Current.Handle:IntPtr.Zero;
     Rectangle screen=target!=IntPtr.Zero?Screen.FromHandle(target).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -566,7 +605,7 @@ namespace SideRead {
     extrasPending=true;
     BeginInvoke((Action)(()=>{
       extrasPending=false;
-      if(IsDisposed||Disposing)return;
+     if(IsDisposed||Disposing||dotPage!=null)return;
       try{
         if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.ItemClicked);
         ticks.EndMenu();

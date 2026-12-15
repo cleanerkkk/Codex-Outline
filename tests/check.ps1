@@ -14,6 +14,7 @@ $cases = [ordered]@{
     'SelectionTests' = 'SelectionTests'
     'AnnotationTests' = 'SideRead.AnnotationTests'
     'ViewportTests' = 'SideRead.ViewportTests'
+    'DotTests' = 'SideRead.DotTests'
     'AlignTests' = 'SideRead.AlignTests'
 }
 if ($Menus) { $cases['TestDismiss'] = 'SideRead.TestDismiss' }
@@ -29,3 +30,5 @@ foreach ($name in $cases.Keys) {
 }
 & node (Join-Path $PSScriptRoot 'headings.cjs')
 if ($LASTEXITCODE) { throw 'Markdown regression failed.' }
+& node (Join-Path $PSScriptRoot 'thread-switch.cjs')
+if ($LASTEXITCODE) { throw 'Thread switch regression failed.' }

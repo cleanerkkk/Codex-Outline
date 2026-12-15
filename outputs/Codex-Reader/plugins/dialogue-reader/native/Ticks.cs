@@ -48,6 +48,10 @@ namespace SideRead {
    readonly ReaderMenu context=new ReaderMenu(192);
    public bool MenuVisible{get{return context.Visible;}}
    public void EndMenu(){if(context.Visible)context.Close(ToolStripDropDownCloseReason.ItemClicked);}
+   public void ClearChat(){
+     EndMenu();popup.Hide();Hide();data=null;contextItem=null;qs=new List<Target>();
+     first=0;selected=-1;over=down=-2;pressedKey=null;
+   }
    public void SetTheme(bool night){dark=night;popup.Hide();over=-2;Invalidate();}
    Target contextItem;
    public Action<Target> UserJump;

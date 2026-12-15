@@ -10,6 +10,8 @@ namespace SideRead {
  // same top-level document. Only the conversation owns the bottom composer.
  internal sealed class ChatViewport {
    internal UI Node,Editor;
+   internal UI Document;
+   internal string DocumentName;
    internal UI Scope;
    internal Rect Box,Field;
    internal float Scale;
@@ -116,6 +118,7 @@ namespace SideRead {
    internal bool Matches(){
      if(!SameExtent(Box,Measure(),Scale))return false;
      try{
+       if(Document!=null&&(Document.Current.Name??"")!=DocumentName)return false;
        var b=Editor.Current.BoundingRectangle;
        // A wrapping prompt changes the height of the editor, not the gutter.
        return !b.IsEmpty&&b.Width>0&&Math.Abs(Field.Left-b.Left)<4*Scale&&Math.Abs(Field.Right-b.Right)<4*Scale;

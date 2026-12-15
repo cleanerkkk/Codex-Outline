@@ -11,6 +11,7 @@ namespace SideRead {
   Item[] cached;
   readonly Dictionary<int,double> locations=new Dictionary<int,double>();
   int width;double distance;
+  public void Reset(){cached=null;locations.Clear();width=0;distance=0;}
   public static string Key(Item item){return Scan.Normalize((item.label??"").Replace("〔附图〕",""));}
   public static Entry[] Pair(Item[] data,List<Entry> rows,Scan scan){
    var found=new Entry[data.Length];
